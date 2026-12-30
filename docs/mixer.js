@@ -901,15 +901,19 @@
       const bassSwapOpt = Boolean(document.getElementById('opt-bass-swap')?.checked ?? true);
       const bpmSyncOpt = Boolean(document.getElementById('opt-bpm-sync')?.checked ?? true);
       const tempoMode = mixPlan.tempo_mode || 'match_b_then_restore';
-      const targetRateA = (bpmSyncOpt && tempoMode === 'locked_target') ? (Number(mixPlan.deck_a.target_rate) || 1.0) : 1.0;
-      const targetRateB = (bpmSyncOpt && tempoMode !== 'natural') ? (Number(mixPlan.deck_b.target_rate) || 1.0) : 1.0;
+      const isALocked = tempoMode === 'locked_target' || tempoMode === 'tempo_shift_out';
+      const isBLocked = tempoMode === 'locked_target' || tempoMode === 'tempo_shift_in';
+      const targetRateA = (bpmSyncOpt && isALocked) ? (Number(mixPlan.deck_a.target_rate) || 1.0) : 1.0;
+      const targetRateB = (bpmSyncOpt && (isBLocked || (tempoMode !== 'natural' && tempoMode !== 'tempo_shift_out')))
+        ? (Number(mixPlan.deck_b.target_rate) || 1.0)
+        : 1.0;
       const targetRateARamp = (bpmSyncOpt && tempoMode === 'dual_ramp') ? (Number(mixPlan.deck_a.target_rate_ramp) || 1.0) : targetRateA;
 
       // Traditional vertical-fader start posture: CH1 = 100%, CH2 = 0%, Crossfader = CENTER (0.5)
       this.xfader = 0.5;
       this._setChannelFader('a', 1.0, false);
       this._setChannelFader('b', 0.0, false);
-      this._setPitch('a', targetRateA, { forceAudio: true, badgeText: tempoMode === 'locked_target' ? '恒速' : '' });
+      this._setPitch('a', targetRateA, { forceAudio: true, badgeText: isALocked ? '定速' : '' });
       // Set Deck B's target playbackRate ONCE while parked (before play) so WebKit initializes cleanly!
       this._setPitch('b', targetRateB, { forceAudio: true });
       // Visually reset B's UI slider to 1.0 so Lead-In shows the hand sliding it into sync smoothly
@@ -1103,9 +1107,11 @@
             this._setEq('b', 'high', 0);
             this._setFilter('b', 0);
             this._setEcho('b', 0);
-            // In Constant Set BPM Lock mode, KEEP Deck B locked at the target club BPM instead of snapping back!
-            if (st.tempoMode === 'locked_target') {
-              this._setPitch('b', st.targetRateB, { forceAudio: true, badgeText: '恒速' });
+            // Keep Deck B locked at Target Master BPM when in locked_target or tempo_shift_in!
+            if (st.tempoMode === 'locked_target' || st.tempoMode === 'tempo_shift_in') {
+              this._setPitch('b', st.targetRateB, { forceAudio: true, badgeText: '定速' });
+            } else if (st.tempoMode === 'tempo_shift_out') {
+              this._setPitch('b', 1.0, { forceAudio: true, badgeText: '变速段' });
             } else {
               this._setPitch('b', 1.0, { forceAudio: true });
             }
@@ -1167,9 +1173,12 @@
         } catch {}
       }
 
+      const badgeB = st.tempoMode === 'locked_target' || st.tempoMode === 'tempo_shift_in'
+        ? '定速'
+        : (st.tempoMode === 'tempo_shift_out' ? '变速段' : (Math.abs(st.targetRateB - 1.0) > 0.001 ? '锁拍' : ''));
       this._setPitch('b', st.targetRateB, {
         riding: false,
-        badgeText: Math.abs(st.targetRateB - 1.0) > 0.001 ? '锁拍' : '',
+        badgeText: badgeB,
         forceAudio: Math.abs(this.decks.b.appliedAudioRate - st.targetRateB) > 0.001
       });
       if (st.bassSwapOpt) this._setEq('b', 'low', frame0.b_low);

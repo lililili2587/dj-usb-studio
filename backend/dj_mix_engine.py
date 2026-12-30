@@ -1028,29 +1028,52 @@ def build_mix_plan(
 
     bpm_sync = _evaluate_bpm_sync(track_a.get("bpm") or 124.0, track_b.get("bpm") or 124.0)
     locked_target_bpm: Optional[float] = None
+    locked_tempo_mode: Optional[str] = None
     rate_a = 1.0
     if target_bpm and float(target_bpm) >= 50.0:
         tb = round(float(target_bpm), 1)
         ra, pa, _ma, fits_a = _best_rate_to_target(bpm_sync["bpm_a"], tb)
         rb, pb, mb, fits_b = _best_rate_to_target(bpm_sync["bpm_b"], tb)
+        a_lbl = f"降 {pa:.1f}%" if pa < -0.15 else (f"升 +{pa:.1f}%" if pa > 0.15 else "原速")
+        b_lbl = f"降 {pb:.1f}%" if pb < -0.15 else (f"升 +{pb:.1f}%" if pb > 0.15 else "原速")
+
         if fits_a and fits_b:
             locked_target_bpm = tb
+            locked_tempo_mode = "locked_target"
             rate_a = ra
             bpm_sync["locked_target_bpm"] = tb
+            bpm_sync["tempo_shift_point"] = False
             bpm_sync["target_rate_a"] = ra
             bpm_sync["target_rate_b"] = rb
             bpm_sync["target_rate_a_ramp"] = ra
             bpm_sync["pct_diff"] = pb
             bpm_sync["can_beatmatch"] = True
-            if mb == "double":
-                bpm_sync["sync_mode"] = "double_b"
-            elif mb == "half":
-                bpm_sync["sync_mode"] = "half_b"
-            else:
-                bpm_sync["sync_mode"] = "direct"
-            a_lbl = f"降 {pa:.1f}%" if pa < -0.15 else (f"升 +{pa:.1f}%" if pa > 0.15 else "原速")
-            b_lbl = f"降 {pb:.1f}%" if pb < -0.15 else (f"升 +{pb:.1f}%" if pb > 0.15 else "原速")
-            bpm_sync["desc_zh"] = f"🔒 恒速锁拍 {tb:.1f} BPM（A {a_lbl} · B {b_lbl}，开 Master Tempo）"
+            bpm_sync["sync_mode"] = "double_b" if mb == "double" else ("half_b" if mb == "half" else "direct")
+            bpm_sync["desc_zh"] = f"🔒 全场定速 {tb:.1f} BPM（A {a_lbl} · B {b_lbl}，开 Master Tempo）"
+        elif fits_a and not fits_b:
+            # Localized tempo-shift OUT of the locked Master BPM: keep A steady at tb, bridge into B's natural tempo!
+            locked_target_bpm = tb
+            locked_tempo_mode = "tempo_shift_out"
+            rate_a = ra
+            bpm_sync["locked_target_bpm"] = tb
+            bpm_sync["tempo_shift_point"] = True
+            bpm_sync["target_rate_a"] = ra
+            bpm_sync["target_rate_b"] = 1.0
+            bpm_sync["target_rate_a_ramp"] = ra
+            bpm_sync["can_beatmatch"] = False
+            bpm_sync["desc_zh"] = f"⚡ 局部变速点：A 稳在定速 {tb:.1f} BPM ({a_lbl}) → 过桥切入 B 原速 {bpm_sync['bpm_b']:.1f} BPM"
+        elif not fits_a and fits_b:
+            # Localized tempo-shift BACK INTO the locked Master BPM!
+            locked_target_bpm = tb
+            locked_tempo_mode = "tempo_shift_in"
+            rate_a = 1.0
+            bpm_sync["locked_target_bpm"] = tb
+            bpm_sync["tempo_shift_point"] = True
+            bpm_sync["target_rate_a"] = 1.0
+            bpm_sync["target_rate_b"] = rb
+            bpm_sync["target_rate_a_ramp"] = 1.0
+            bpm_sync["can_beatmatch"] = False
+            bpm_sync["desc_zh"] = f"⚡ 局部变速回归：A 原速 {bpm_sync['bpm_a']:.1f} BPM → 过桥回锁 B 定速 {tb:.1f} BPM ({b_lbl})"
 
     harmony = _evaluate_harmony(track_a.get("camelot") or "", track_b.get("camelot") or "")
 
@@ -1074,9 +1097,16 @@ def build_mix_plan(
 
     bpm_a = bpm_sync["bpm_a"]
     bpm_b = bpm_sync["bpm_b"]
-    rate_b = bpm_sync["target_rate_b"] if bpm_sync["can_beatmatch"] else 1.0
-    if anchor_mode == "echo_to_drop" and not bpm_sync["can_beatmatch"]:
+    if locked_tempo_mode == "locked_target":
+        rate_b = bpm_sync["target_rate_b"]
+    elif locked_tempo_mode == "tempo_shift_in":
+        rate_b = bpm_sync["target_rate_b"]
+    elif locked_tempo_mode == "tempo_shift_out":
         rate_b = 1.0
+    else:
+        rate_b = bpm_sync["target_rate_b"] if bpm_sync["can_beatmatch"] else 1.0
+        if anchor_mode == "echo_to_drop" and not bpm_sync["can_beatmatch"]:
+            rate_b = 1.0
 
     bar_ms_a = (60000.0 / max(50.0, bpm_a)) * 4.0
     bar_ms_b_nat = (60000.0 / max(50.0, bpm_b)) * 4.0
@@ -1249,10 +1279,10 @@ def build_mix_plan(
     keyframes, coach_steps, xdj_rx3_tip, tempo_mode = _build_keyframes_and_steps(
         active_tech, transition_bars, harmony, bpm_sync, anchor_a_label, anchor_b_label
     )
-    if locked_target_bpm:
-        tempo_mode = "locked_target"
+    if locked_tempo_mode:
+        tempo_mode = locked_tempo_mode
 
-    eff_bpm_clock = locked_target_bpm if locked_target_bpm else bpm_a
+    eff_bpm_clock = (bpm_a * rate_a) if locked_tempo_mode else bpm_a
     echo_delay_sec = round(min(1.2, max(0.12, (60.0 / max(50.0, eff_bpm_clock)) * 0.75)), 4)
     grouped_techs = get_techniques_by_style()
 

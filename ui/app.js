@@ -23,8 +23,9 @@
     coachBrowseStyle: 'house',
     selectedTechnique: 'auto',
     currentMixPlan: null,
-    targetBpmLocked: false,
+    targetBpmLocked: true,
     targetBpm: 0,
+    targetBpmUserPinned: false,
     targetBpmTolerance: 8
   };
 
@@ -1071,6 +1072,12 @@
     if (state.activePlaylistId !== 'all' && !state.playlists.some((p) => p.id === state.activePlaylistId)) {
       state.activePlaylistId = 'default';
     }
+    // Automatically compute and lock the optimal Master Set BPM for the current playlist unless user pinned or unlocked it
+    if (state.targetBpmLocked && !state.targetBpmUserPinned) {
+      const autoOpt = computeOptimalTargetBpmLocal(state.tracks, state.targetBpmTolerance);
+      if (autoOpt >= 50) state.targetBpm = autoOpt;
+    }
+    syncTargetBpmUi();
     renderPlaylists();
     renderFolders();
     renderCamelotWheel();
@@ -1102,6 +1109,7 @@
       row.addEventListener('click', (e) => {
         if (e.target.closest('.pl-del')) return;
         state.activePlaylistId = row.getAttribute('data-pl-id');
+        state.targetBpmUserPinned = false;
         localStorage.setItem('djusb_pl', state.activePlaylistId);
         refreshState();
       });
@@ -1282,12 +1290,20 @@
         const prevTrack = idx > 0 && list[idx - 1].file_path && hasFile ? list[idx - 1] : null;
         let mixCompatDot = '';
         let mixTooltip = '';
+        let isTempoShiftPair = false;
         if (prevTrack) {
           const keyOk = !prevTrack.camelot || !t.camelot || camelotCompatible(prevTrack.camelot, t.camelot);
           const bpmDelta = prevTrack.bpm && t.bpm ? (t.bpm - prevTrack.bpm) : 0;
           const bpmTxt = prevTrack.bpm && t.bpm ? `${bpmDelta >= 0 ? '+' : ''}${bpmDelta.toFixed(1)} BPM` : '';
-          mixCompatDot = `<span class="compat-dot ${keyOk ? 'ok' : 'warn'}"></span>`;
-          mixTooltip = `听 #${idx} → #${idx + 1} 过渡（${keyOk ? '调性和谐' : '调性跨度大，可改调或 Echo 切'}${bpmTxt ? ` · ${bpmTxt}` : ''}）`;
+          if (state.targetBpmLocked && state.targetBpm >= 50 && prevTrack.bpm && t.bpm) {
+            const fitA = evaluateTargetBpmFitLocal(prevTrack.bpm, state.targetBpm, state.targetBpmTolerance).fits;
+            const fitB = evaluateTargetBpmFitLocal(t.bpm, state.targetBpm, state.targetBpmTolerance).fits;
+            isTempoShiftPair = fitA !== fitB || (!fitA && !fitB);
+          }
+          mixCompatDot = `<span class="compat-dot ${isTempoShiftPair ? 'warn' : (keyOk ? 'ok' : 'warn')}"></span>`;
+          mixTooltip = isTempoShiftPair
+            ? `⚡ 局部变速过桥 #${idx} → #${idx + 1}（无法维持定速 ${state.targetBpm.toFixed(1)} BPM，自动用 Echo/滤波做局部变速切换）`
+            : `听 #${idx} → #${idx + 1} 过渡（${state.targetBpmLocked ? `🔒 全场定速 ${state.targetBpm.toFixed(1)} BPM · ` : ''}${keyOk ? '调性和谐' : '调性跨度大，可改调或 Echo 切'}${bpmTxt ? ` · 原速差 ${bpmTxt}` : ''}）`;
         }
 
         return `
@@ -1343,7 +1359,7 @@
               <div class="act-group-left">
                 ${hasFile ? `<button class="act-btn a" data-load-a="${escapeHtml(t.id)}" type="button" title="载入 Deck A">A</button>` : ''}
                 ${hasFile ? `<button class="act-btn b" data-load-b="${escapeHtml(t.id)}" type="button" title="载入 Deck B">B</button>` : ''}
-                ${prevTrack ? `<button class="act-btn mix" data-mix-prev="${escapeHtml(prevTrack.id)}" data-mix-cur="${escapeHtml(t.id)}" type="button" title="${escapeHtml(mixTooltip)}">${mixCompatDot}▶ 听衔接</button>` : ''}
+                ${prevTrack ? `<button class="act-btn mix" data-mix-prev="${escapeHtml(prevTrack.id)}" data-mix-cur="${escapeHtml(t.id)}" type="button" title="${escapeHtml(mixTooltip)}">${mixCompatDot}${isTempoShiftPair ? '⚡ 变速衔接' : '▶ 听衔接'}</button>` : ''}
                 ${!hasFile ? `<button class="act-btn bind" data-bind-file="${escapeHtml(t.id)}" type="button">绑定本地文件</button>` : ''}
                 ${!hasFile && t.source_url ? `<a class="act-btn" href="${escapeHtml(t.source_url)}" target="_blank" rel="noopener" style="text-decoration:none;" title="打开原试听/购买页面">原链接</a>` : ''}
               </div>
@@ -1795,7 +1811,7 @@
     const inp = document.getElementById('target-bpm-input');
     const tolEl = document.getElementById('target-bpm-tol');
     if (grp) grp.classList.toggle('locked', Boolean(state.targetBpmLocked));
-    if (btn) btn.textContent = state.targetBpmLocked ? '🔒 已锁' : '🔒 恒速';
+    if (btn) btn.textContent = state.targetBpmLocked ? '🔒 定速' : '🔓 自由速';
     if (inp) {
       inp.disabled = !state.targetBpmLocked;
       if (state.targetBpm >= 50) inp.value = Number(state.targetBpm).toFixed(1);
@@ -1803,8 +1819,9 @@
     if (tolEl) tolEl.value = String(state.targetBpmTolerance || 8);
   }
 
-  function setTargetBpmLock(locked, bpmOverride = null) {
+  function setTargetBpmLock(locked, bpmOverride = null, userPinned = false) {
     state.targetBpmLocked = Boolean(locked);
+    state.targetBpmUserPinned = Boolean(locked && userPinned);
     if (state.targetBpmLocked) {
       if (bpmOverride && Number(bpmOverride) >= 50) {
         state.targetBpm = Number(Number(bpmOverride).toFixed(1));
@@ -1820,24 +1837,35 @@
   document.getElementById('btn-target-bpm-toggle')?.addEventListener('click', () => {
     const nextLocked = !state.targetBpmLocked;
     const autoBpm = nextLocked ? computeOptimalTargetBpmLocal(state.tracks, state.targetBpmTolerance) : null;
-    setTargetBpmLock(nextLocked, autoBpm);
+    setTargetBpmLock(nextLocked, autoBpm, false);
     if (nextLocked) {
-      showToast(`🔒 已锁定全场主速度 ${state.targetBpm.toFixed(1)} BPM（±${state.targetBpmTolerance}%）：快歌自动降速打，双碟试听实时同步！`, 3800);
+      showToast(`🔒 已锁定全场主速度 ${state.targetBpm.toFixed(1)} BPM（±${state.targetBpmTolerance}%）：容差内全曲恒速同拍，个别超速曲自动局部变速过桥！`, 4000);
     } else {
-      showToast('🔓 已关闭恒速锁定，恢复各曲目原速播放');
+      showToast('🔓 已切回自由逐曲对速模式（每首播完回各自原速）');
     }
+  });
+
+  document.getElementById('btn-target-bpm-auto')?.addEventListener('click', () => {
+    const autoBpm = computeOptimalTargetBpmLocal(state.tracks, state.targetBpmTolerance);
+    setTargetBpmLock(true, autoBpm, false);
+    showToast(`🎯 已按当前歌单自动重算最佳定速：${autoBpm.toFixed(1)} BPM`);
   });
 
   document.getElementById('target-bpm-input')?.addEventListener('change', (e) => {
     const v = Number(e.target.value || 0);
     if (v >= 60 && v <= 195) {
-      setTargetBpmLock(true, v);
-      showToast(`🔒 主速度已调整为 ${state.targetBpm.toFixed(1)} BPM`);
+      setTargetBpmLock(true, v, true);
+      showToast(`🔒 全场定速已手动锁定为 ${state.targetBpm.toFixed(1)} BPM`);
     }
   });
 
   document.getElementById('target-bpm-tol')?.addEventListener('change', (e) => {
     state.targetBpmTolerance = Number(e.target.value || 8);
+    if (state.targetBpmLocked && !state.targetBpmUserPinned) {
+      state.targetBpm = computeOptimalTargetBpmLocal(state.tracks, state.targetBpmTolerance);
+      syncTargetBpmUi();
+      mixer.applyTargetBpmToLoadedDecks(state.targetBpm);
+    }
     renderTrackGrid();
   });
 
@@ -1917,8 +1945,14 @@
       showToast('已停止整单连播混音');
     } else {
       const ok = mixer.startSetAutoMix(getVisibleTracks());
-      if (ok) showToast('🎧 开始按当前排歌顺序智能风格连播混音！');
-      else showToast('当前歌单需要至少 2 首已匹配本地音频');
+      if (ok) {
+        const msg = state.targetBpmLocked && state.targetBpm >= 50
+          ? `🎧 开始整单恒速连播（全场锁死 ${state.targetBpm.toFixed(1)} BPM，超速曲目自动局部变速过桥）！`
+          : '🎧 开始按当前排歌顺序智能风格连播混音！';
+        showToast(msg, 3800);
+      } else {
+        showToast('当前歌单需要至少 2 首已匹配本地音频');
+      }
     }
   });
 

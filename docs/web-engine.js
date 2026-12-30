@@ -777,24 +777,49 @@
     const styleB = trB.edm_style || 'house';
     const bpmSync = evaluateBpmSync(trA.bpm, trB.bpm);
     let lockedTargetBpm = null;
+    let lockedTempoMode = null;
     let rateA = 1.0;
     if (targetBpm && Number(targetBpm) >= 50) {
       const tb = Number(Number(targetBpm).toFixed(1));
       const fa = evaluateTargetBpmFitWeb(trA.bpm, tb, 10);
       const fb = evaluateTargetBpmFitWeb(trB.bpm, tb, 10);
+      const aLbl = fa.pct_shift < -0.15 ? `降 ${fa.pct_shift}%` : (fa.pct_shift > 0.15 ? `升 +${fa.pct_shift}%` : '原速');
+      const bLbl = fb.pct_shift < -0.15 ? `降 ${fb.pct_shift}%` : (fb.pct_shift > 0.15 ? `升 +${fb.pct_shift}%` : '原速');
       if (fa.fits && fb.fits) {
         lockedTargetBpm = tb;
+        lockedTempoMode = 'locked_target';
         rateA = fa.effective_rate;
         bpmSync.locked_target_bpm = tb;
+        bpmSync.tempo_shift_point = false;
         bpmSync.target_rate_a = fa.effective_rate;
         bpmSync.target_rate_b = fb.effective_rate;
         bpmSync.target_rate_a_ramp = fa.effective_rate;
         bpmSync.pct_diff = fb.pct_shift;
         bpmSync.can_beatmatch = true;
         bpmSync.sync_mode = fb.mode === 'double' ? 'double_b' : (fb.mode === 'half' ? 'half_b' : 'direct');
-        const aLbl = fa.pct_shift < -0.15 ? `降 ${fa.pct_shift}%` : (fa.pct_shift > 0.15 ? `升 +${fa.pct_shift}%` : '原速');
-        const bLbl = fb.pct_shift < -0.15 ? `降 ${fb.pct_shift}%` : (fb.pct_shift > 0.15 ? `升 +${fb.pct_shift}%` : '原速');
-        bpmSync.desc_zh = `🔒 恒速锁拍 ${tb.toFixed(1)} BPM（A ${aLbl} · B ${bLbl}，开 Master Tempo）`;
+        bpmSync.desc_zh = `🔒 全场定速 ${tb.toFixed(1)} BPM（A ${aLbl} · B ${bLbl}，开 Master Tempo）`;
+      } else if (fa.fits && !fb.fits) {
+        lockedTargetBpm = tb;
+        lockedTempoMode = 'tempo_shift_out';
+        rateA = fa.effective_rate;
+        bpmSync.locked_target_bpm = tb;
+        bpmSync.tempo_shift_point = true;
+        bpmSync.target_rate_a = fa.effective_rate;
+        bpmSync.target_rate_b = 1.0;
+        bpmSync.target_rate_a_ramp = fa.effective_rate;
+        bpmSync.can_beatmatch = false;
+        bpmSync.desc_zh = `⚡ 局部变速点：A 稳在定速 ${tb.toFixed(1)} BPM (${aLbl}) → 过桥切入 B 原速 ${bpmSync.bpm_b.toFixed(1)} BPM`;
+      } else if (!fa.fits && fb.fits) {
+        lockedTargetBpm = tb;
+        lockedTempoMode = 'tempo_shift_in';
+        rateA = 1.0;
+        bpmSync.locked_target_bpm = tb;
+        bpmSync.tempo_shift_point = true;
+        bpmSync.target_rate_a = 1.0;
+        bpmSync.target_rate_b = fb.effective_rate;
+        bpmSync.target_rate_a_ramp = 1.0;
+        bpmSync.can_beatmatch = false;
+        bpmSync.desc_zh = `⚡ 局部变速回归：A 原速 ${bpmSync.bpm_a.toFixed(1)} BPM → 过桥回锁 B 定速 ${tb.toFixed(1)} BPM (${bLbl})`;
       }
     }
     const harmony = evaluateHarmony(trA.camelot, trB.camelot);
@@ -884,7 +909,7 @@
       recommended_technique: recTech,
       active_technique: activeTech,
       technique_info: meta,
-      tempo_mode: lockedTargetBpm ? 'locked_target' : built.tempo_mode,
+      tempo_mode: lockedTempoMode || built.tempo_mode,
       locked_target_bpm: lockedTargetBpm,
       reason_zh: techOverride !== 'auto' ? `已切换技法：${meta.name_zh}` : reason,
       bpm_sync: bpmSync,
@@ -893,7 +918,7 @@
       transition_bars: bars,
       transition_duration_ms: Math.round(transMs / Math.max(0.5, rateA)),
       lead_in_bars: leadBars,
-      echo_delay_sec: Number(Math.min(1.2, Math.max(0.12, (60 / (lockedTargetBpm || bpmSync.bpm_a)) * 0.75)).toFixed(4)),
+      echo_delay_sec: Number(Math.min(1.2, Math.max(0.12, (60 / (bpmSync.bpm_a * rateA)) * 0.75)).toFixed(4)),
       deck_a: {
         track_id: trA.id, title: trA.title, artist: trA.artist, style: styleA,
         lead_in_ms: leadMs, mix_start_ms: startA, mix_end_ms: Math.min(durA, startA + transMs),

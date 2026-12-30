@@ -340,9 +340,10 @@
             <span>歌单诊断 &amp; 完善</span>
           </button>
 
-          <div class="target-bpm-group" id="target-bpm-group" title="锁定全场目标主速度（如 135 BPM）：快歌自动降速打、慢歌微提速，开 Master Tempo 锁死舞池律动">
-            <button class="target-bpm-toggle" id="btn-target-bpm-toggle" type="button">🔒 恒速</button>
-            <input class="target-bpm-input" id="target-bpm-input" type="number" step="0.5" min="70" max="190" placeholder="BPM" disabled />
+          <div class="target-bpm-group locked" id="target-bpm-group" title="默认自动按整单找到最佳恒定主速度，所有容差内曲目锁死同速播放；超速曲目在个别衔接点自动做局部变速过桥">
+            <button class="target-bpm-toggle" id="btn-target-bpm-toggle" type="button">🔒 定速</button>
+            <input class="target-bpm-input" id="target-bpm-input" type="number" step="0.5" min="70" max="190" placeholder="BPM" />
+            <button class="target-bpm-toggle" id="btn-target-bpm-auto" type="button" title="自动重新计算当前歌单覆盖率最高的最佳主速度" style="padding:0 5px;font-size:10px;opacity:0.85;">自动</button>
             <select class="target-bpm-tol" id="target-bpm-tol" title="允许降速/提速的舒适容差范围">
               <option value="6">±6%</option>
               <option value="8" selected>±8%</option>
@@ -352,8 +353,8 @@
 
           <div class="smart-seq-group">
             <select class="smart-preset-select" id="smart-preset-select" title="选择智能排歌演出能量曲线模板">
-              <option value="constant_bpm">恒速锁拍流</option>
-              <option value="warmup" selected>暖场渐升</option>
+              <option value="constant_bpm" selected>恒速锁拍流</option>
+              <option value="warmup">暖场渐升</option>
               <option value="peak_wave">炸场双峰</option>
               <option value="harmonic_dark">暗潮调性流</option>
               <option value="bpm_smooth">平顺BPM流</option>
