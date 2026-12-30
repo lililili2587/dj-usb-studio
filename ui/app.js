@@ -655,7 +655,7 @@
     if (plan.techniques_by_style) state.techniquesByStyle = plan.techniques_by_style;
     const strip = document.getElementById('mix-coach-strip');
     if (!strip || !plan) return;
-    strip.classList.add('visible');
+    setCoachDrawerOpen(true);
 
     const styleMeta = STYLE_META_MAP[plan.effective_style] || { icon: '🎛', name: plan.effective_style || 'EDM' };
     const styleBadge = document.getElementById('coach-style-badge');
@@ -1554,17 +1554,32 @@
     }
   });
 
-  // Real-DJ Mix Coach Library Toggle & Controls
-  document.getElementById('btn-open-coach-library')?.addEventListener('click', () => {
+  // Real-DJ Mix Coach Library Toggle & Controls (synchronized across Topbar, Mixer Center & Drawer)
+  function setCoachDrawerOpen(open) {
     const strip = document.getElementById('mix-coach-strip');
     if (!strip) return;
-    const willShow = !strip.classList.contains('visible');
-    strip.classList.toggle('visible', willShow);
-    if (willShow) {
+    const isOpen = Boolean(open);
+    strip.classList.toggle('visible', isOpen);
+    const topBtn = document.getElementById('btn-topbar-coach-toggle');
+    const topLbl = document.getElementById('topbar-coach-toggle-label');
+    const mixBtn = document.getElementById('btn-open-coach-library');
+    if (topBtn) topBtn.classList.toggle('open', isOpen);
+    if (topLbl) topLbl.textContent = isOpen ? '收起技法 ▴' : '26种技法 ▾';
+    if (mixBtn) mixBtn.classList.toggle('active', isOpen);
+    if (isOpen) {
       const targetStyle = state.currentMixPlan?.effective_style || mixer.decks.b.track?.edm_style || mixer.decks.a.track?.edm_style || 'house';
       renderStyleTechniquePicker(targetStyle, state.currentMixPlan?.active_technique || state.selectedTechnique, state.currentMixPlan?.recommended_technique || null);
     }
-  });
+  }
+
+  function toggleCoachDrawer() {
+    const strip = document.getElementById('mix-coach-strip');
+    if (!strip) return;
+    setCoachDrawerOpen(!strip.classList.contains('visible'));
+  }
+
+  document.getElementById('btn-topbar-coach-toggle')?.addEventListener('click', toggleCoachDrawer);
+  document.getElementById('btn-open-coach-library')?.addEventListener('click', toggleCoachDrawer);
 
   document.getElementById('btn-coach-replay')?.addEventListener('click', async () => {
     if (!mixer.decks.a.track || !mixer.decks.b.track) {
@@ -1587,7 +1602,7 @@
   });
 
   document.getElementById('btn-coach-close')?.addEventListener('click', () => {
-    document.getElementById('mix-coach-strip')?.classList.remove('visible');
+    setCoachDrawerOpen(false);
   });
 
   document.getElementById('btn-coach-apply-cues')?.addEventListener('click', async () => {

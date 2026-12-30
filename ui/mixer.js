@@ -694,7 +694,8 @@
       const d = this.decks[key];
       this._ensureGraph(key);
       if (this.ctx && this.ctx.state !== 'running') {
-        await this.ctx.resume().catch(() => {});
+        // Trigger resume synchronously without awaiting before play(), preserving macOS Safari/WebKit user-gesture token
+        this.ctx.resume().catch(() => {});
       }
       for (let attempt = 0; attempt <= retries; attempt++) {
         try {
@@ -702,6 +703,9 @@
           return true;
         } catch (err) {
           if (attempt < retries) {
+            if (this.ctx && this.ctx.state !== 'running') {
+              await this.ctx.resume().catch(() => {});
+            }
             await new Promise((r) => setTimeout(r, 80 * (attempt + 1)));
           } else {
             console.warn(`[DjMixer] Deck ${key.toUpperCase()} play failed:`, err);
@@ -1318,11 +1322,9 @@
         const wfWrap = document.getElementById(`deck-${key}-wf-wrap`);
 
         if (playBtn) {
-          playBtn.addEventListener('click', () => {
-            if (!d.track) return;
-            this._ensureGraph(key);
-            if (d.audio.paused) this._safePlay(key);
-            else d.audio.pause();
+          playBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            this.togglePlay(key);
           });
         }
         if (backBtn) {
@@ -1462,9 +1464,29 @@
     togglePlay(key = 'a') {
       const d = this.decks[key];
       if (!d || !d.track) return false;
+      // Manual play/pause immediately releases any running auto-mix automation so user always has control
+      if (this.activeMixState) {
+        this._mixRunSeq += 1;
+        this._stopActiveMixOnly();
+      }
       this._ensureGraph(key);
-      if (d.audio.paused) this._safePlay(key);
-      else d.audio.pause();
+      const playBtn = document.getElementById(`deck-${key}-play`);
+      if (d.audio.paused || d.audio.ended) {
+        if (d.audio.ended || (Number.isFinite(d.audio.duration) && d.audio.duration > 1 && d.audio.currentTime >= d.audio.duration - 0.15)) {
+          try { d.audio.currentTime = 0; } catch {}
+        }
+        // If channel was faded down to 0% after an auto-mix, bring it back up so Play is immediately audible
+        if (d.chFader < 0.05) {
+          this._setChannelFader(key, 1.0, false);
+        }
+        if (key === 'a' && this.xfader > 0.92) { this.xfader = 0.5; this._applyMixerGains(); }
+        if (key === 'b' && this.xfader < 0.08) { this.xfader = 0.5; this._applyMixerGains(); }
+        if (playBtn && playBtn.textContent !== '❚❚') playBtn.textContent = '❚❚';
+        this._safePlay(key);
+      } else {
+        d.audio.pause();
+        if (playBtn && playBtn.textContent !== '▶') playBtn.textContent = '▶';
+      }
       return true;
     }
 
@@ -1813,10 +1835,13 @@
           const ph = document.getElementById(`deck-${key}-playhead`);
           const playing = Boolean(d.track && !d.audio.paused && !d.audio.ended);
           if (el) el.classList.toggle('playing', playing);
-          if (playBtn) playBtn.textContent = playing ? '❚❚' : '▶';
+          const nextIcon = playing ? '❚❚' : '▶';
+          // Only mutate textContent on actual state transitions — 60fps textContent writes destroy TextNodes and drop clicks in Safari/WebKit!
+          if (playBtn && playBtn.textContent !== nextIcon) playBtn.textContent = nextIcon;
           const cur = Number.isFinite(d.audio.currentTime) ? d.audio.currentTime : 0;
           const dur = Number.isFinite(d.audio.duration) && d.audio.duration > 0 ? d.audio.duration : (d.track?.duration || 0);
-          if (timeEl) timeEl.textContent = `${formatTime(cur)} / ${formatTime(dur)}`;
+          const nextTime = `${formatTime(cur)} / ${formatTime(dur)}`;
+          if (timeEl && timeEl.textContent !== nextTime) timeEl.textContent = nextTime;
           if (ph) {
             const pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
             ph.style.left = `${pct.toFixed(2)}%`;
