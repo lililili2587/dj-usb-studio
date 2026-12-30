@@ -281,10 +281,10 @@ def api_grid_align_track(track_id: str, payload: Dict[str, Any] = Body(...)) -> 
     if not fpath or not Path(fpath).is_file():
         raise HTTPException(400, "此曲目尚未绑定本地音频文件")
 
-    action = str(payload.get("action") or "auto")  # 'auto' | 'set_downbeat' | 'nudge' | 'shift_beat' | 'set_bpm'
+    action = str(payload.get("action") or "auto")  # 'auto' | 'set_downbeat' | 'nudge' | 'shift_beat' | 'set_bpm' | 'double' | 'half'
     cur_bpm = float(tr.get("bpm") or 120.0)
     cur_first = int(tr.get("first_beat_ms") or 0)
-    beat_ms = 60000.0 / max(50.0, cur_bpm)
+    beat_ms = 60000.0 / max(45.0, cur_bpm)
 
     lock_first = False
     target_bpm: Optional[float] = None
@@ -306,8 +306,16 @@ def api_grid_align_track(track_id: str, payload: Dict[str, Any] = Body(...)) -> 
         target_bpm = cur_bpm
         target_first = max(0, int(round(cur_first + delta_beats * beat_ms)))
         lock_first = True
+    elif action == "double":
+        target_bpm = min(240.0, round(cur_bpm * 2.0, 2))
+        target_first = cur_first
+        lock_first = True
+    elif action == "half":
+        target_bpm = max(45.0, round(cur_bpm * 0.5, 2))
+        target_first = cur_first
+        lock_first = True
     elif action == "set_bpm":
-        target_bpm = max(50.0, min(220.0, float(payload.get("bpm") or cur_bpm)))
+        target_bpm = max(45.0, min(240.0, float(payload.get("bpm") or cur_bpm)))
         target_first = cur_first
         lock_first = True
 
@@ -327,7 +335,10 @@ def api_grid_align_track(track_id: str, payload: Dict[str, Any] = Body(...)) -> 
         "drop_profile": aligned.get("drop_profile", {}),
         "analyzed": True,
     }
-    if not tr.get("edm_style"):
+    # Keep original_bpm synced when track isn't varispeed-transposed
+    if int(tr.get("transpose_semitones") or 0) == 0:
+        patch["original_bpm"] = aligned["bpm"]
+    if action in ("double", "half", "set_bpm", "auto") or not tr.get("edm_style"):
         patch["edm_style"] = aligned.get("edm_style", "")
     if payload.get("update_cues", True):
         patch["cues"] = aligned["cues"]

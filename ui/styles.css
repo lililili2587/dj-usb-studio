@@ -1641,15 +1641,45 @@ input, textarea, select {
   flex-shrink: 0;
 }
 
+.bpm-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 2px;
+  border-radius: 5px;
+  background: #0a0b0e;
+  border: 1px solid var(--border);
+}
+
 .stat-bpm {
   font-size: 12px;
   font-weight: 800;
   color: var(--text);
   font-variant-numeric: tabular-nums;
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: #0a0b0e;
-  border: 1px solid var(--border);
+  padding: 1px 4px;
+}
+
+.bpm-scale-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 3px;
+  cursor: pointer;
+  line-height: 1.2;
+  transition: all 0.1s ease;
+}
+
+.bpm-scale-btn:hover:not(:disabled) {
+  background: rgba(249, 115, 22, 0.22);
+  color: #fdba74;
+}
+
+.bpm-scale-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .stat-key {

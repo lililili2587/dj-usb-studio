@@ -644,7 +644,11 @@
                 <div class="track-artist" title="${escapeHtml(`${t.artist}${t.album ? ` · ${t.album}` : ''}${t.year ? ` (${t.year})` : ''}`)}">${escapeHtml(t.artist)}${t.album ? ` · ${escapeHtml(t.album)}` : ''}${t.year ? ` (${t.year})` : ''}${t.duration ? ` · ${formatTime(t.duration)}` : ''}</div>
               </div>
               <div class="track-core-stats">
-                <span class="stat-bpm">${t.bpm ? Number(t.bpm).toFixed(1) : '--'}</span>
+                <div class="bpm-group" title="BPM（若出现倍速/半速误差，可直接点 ÷2 或 ×2 一键修正并重对齐网格）">
+                  ${hasFile && t.bpm ? `<button class="bpm-scale-btn" data-bpm-scale="half" data-track-id="${escapeHtml(t.id)}" type="button" title="BPM 除以 2（如 180 → 90）">÷2</button>` : ''}
+                  <span class="stat-bpm">${t.bpm ? Number(t.bpm).toFixed(1) : '--'}</span>
+                  ${hasFile && t.bpm ? `<button class="bpm-scale-btn" data-bpm-scale="double" data-track-id="${escapeHtml(t.id)}" type="button" title="BPM 乘以 2（如 90 → 180）">×2</button>` : ''}
+                </div>
                 <span class="stat-key" title="${escapeHtml(t.musical_key || '')}">${escapeHtml(t.camelot || '--')}</span>
               </div>
             </div>
@@ -764,6 +768,30 @@
       btn.addEventListener('click', () => {
         const tr = state.tracks.find((x) => x.id === btn.getAttribute('data-open-grid'));
         if (tr) openGridModal(tr);
+      });
+    });
+    grid.querySelectorAll('[data-bpm-scale]').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const tid = btn.getAttribute('data-track-id');
+        const action = btn.getAttribute('data-bpm-scale'); // 'half' | 'double'
+        if (!tid || !action) return;
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/tracks/${encodeURIComponent(tid)}/grid-align`, {
+            method: 'POST',
+            body: JSON.stringify({ action, update_cues: true })
+          });
+          await refreshState();
+          const deckIds = mixer.getActiveDeckTrackIds();
+          if (deckIds.a === tid && res.track) { mixer.decks.a.track = res.track; mixer._renderDeckFull('a'); }
+          if (deckIds.b === tid && res.track) { mixer.decks.b.track = res.track; mixer._renderDeckFull('b'); }
+          showToast(`BPM 已修正为 ${Number(res.track?.bpm || 0).toFixed(1)}（网格与乐段已同步重对齐）`);
+        } catch (err) {
+          showToast(`调整速度失败：${err.message}`);
+        } finally {
+          btn.disabled = false;
+        }
       });
     });
     grid.querySelectorAll('[data-enrich-track]').forEach((btn) => {
@@ -1748,16 +1776,14 @@
   document.getElementById('grid-beat-l-btn')?.addEventListener('click', () => runGridAlign({ action: 'shift_beat', delta_beats: -1, update_cues: true }));
   document.getElementById('grid-beat-r-btn')?.addEventListener('click', () => runGridAlign({ action: 'shift_beat', delta_beats: 1, update_cues: true }));
   document.getElementById('grid-bpm-half-btn')?.addEventListener('click', () => {
-    const inp = document.getElementById('grid-bpm-input');
-    if (inp && Number(inp.value) > 0) inp.value = (Number(inp.value) / 2).toFixed(2);
+    runGridAlign({ action: 'half', update_cues: true }, 'BPM 已除以 2 并重对齐网格与乐段！');
   });
   document.getElementById('grid-bpm-double-btn')?.addEventListener('click', () => {
-    const inp = document.getElementById('grid-bpm-input');
-    if (inp && Number(inp.value) > 0) inp.value = (Number(inp.value) * 2).toFixed(2);
+    runGridAlign({ action: 'double', update_cues: true }, 'BPM 已乘以 2 并重对齐网格与乐段！');
   });
   document.getElementById('grid-bpm-minus-btn')?.addEventListener('click', () => {
     const inp = document.getElementById('grid-bpm-input');
-    if (inp) inp.value = Math.max(50, Number(inp.value) - 0.1).toFixed(2);
+    if (inp) inp.value = Math.max(45, Number(inp.value) - 0.1).toFixed(2);
   });
   document.getElementById('grid-bpm-plus-btn')?.addEventListener('click', () => {
     const inp = document.getElementById('grid-bpm-input');

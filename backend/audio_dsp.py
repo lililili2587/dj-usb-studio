@@ -362,8 +362,13 @@ def _downsample_peaks(arr: np.ndarray, num_bins: int) -> np.ndarray:
     return out
 
 
-def _estimate_bpm_and_downbeat(samples: np.ndarray, low_env: np.ndarray, sr: int) -> Tuple[float, int]:
-    """Full-track onset-autocorrelation BPM & first downbeat estimator."""
+def _estimate_bpm_and_downbeat(
+    samples: np.ndarray,
+    low_env: np.ndarray,
+    sr: int,
+    high_env: Optional[np.ndarray] = None,
+) -> Tuple[float, int]:
+    """Full-track onset-autocorrelation BPM & first downbeat estimator with octave disambiguation (68..198 BPM)."""
     hop = 256  # ~86.13 Hz frame rate at 22050 Hz
     fps = sr / hop
     n_frames = len(samples) // hop
@@ -385,27 +390,39 @@ def _estimate_bpm_and_downbeat(samples: np.ndarray, low_env: np.ndarray, sr: int
     if ac[0] > 0:
         ac = ac / ac[0]
 
-    min_bpm, max_bpm = 72.0, 174.0
+    # Optional high-band onset autocorrelation for DnB / fast breakbeat / 180 BPM disambiguation
+    ac_hi = None
+    if high_env is not None and len(high_env) >= n_frames * hop:
+        hi_frames = high_env[: n_frames * hop].reshape(n_frames, hop).mean(axis=1)
+        hi_onset = np.maximum(0.0, np.diff(hi_frames, prepend=hi_frames[0]))
+        hi_onset = hi_onset - np.mean(hi_onset)
+        hi_spec = np.fft.rfft(hi_onset, n=n_fft)
+        ac_hi = np.fft.irfft(hi_spec * np.conj(hi_spec), n=n_fft)[: len(hi_onset)]
+        if ac_hi[0] > 0:
+            ac_hi = ac_hi / ac_hi[0]
+
+    min_bpm, max_bpm = 68.0, 198.0
     min_lag = max(1, int(math.floor(fps * 60.0 / max_bpm)))
     max_lag = min(len(ac) - 2, int(math.ceil(fps * 60.0 / min_bpm)))
     if max_lag <= min_lag:
         return 120.0, 0
 
-    # Score candidate lags with harmonic reinforcement (2x and 0.5x lag) + gentle DJ prior around 124 BPM
+    # Dual-mode DJ prior: supports classic club (115-145 BPM) AND fast DnB/Hardcore/Post-Punk (160-190 BPM)
     best_lag = float(min_lag)
     best_score = -1e9
     for lag in range(min_lag, max_lag + 1):
-        bpm = 60.0 * fps / lag
+        bpm_c = 60.0 * fps / lag
         s = float(ac[lag])
         if lag * 2 < len(ac):
-            s += 0.45 * float(ac[lag * 2])
+            s += 0.42 * float(ac[lag * 2])
         if lag * 4 < len(ac):
-            s += 0.25 * float(ac[lag * 4])
+            s += 0.22 * float(ac[lag * 4])
         if lag // 2 >= 1:
-            s += 0.2 * float(ac[lag // 2])
-        # Subtle DJ tempo prior favoring 95-145 BPM over half/double outliers
-        prior = math.exp(-0.5 * ((bpm - 124.0) / 34.0) ** 2)
-        score = s * (0.75 + 0.25 * prior)
+            s += 0.18 * float(ac[lag // 2])
+        p_club = math.exp(-0.5 * ((bpm_c - 128.0) / 30.0) ** 2)
+        p_fast = 0.92 * math.exp(-0.5 * ((bpm_c - 174.0) / 20.0) ** 2)
+        prior = max(p_club, p_fast)
+        score = s * (0.80 + 0.20 * prior)
         if score > best_score:
             best_score = score
             best_lag = float(lag)
@@ -421,10 +438,28 @@ def _estimate_bpm_and_downbeat(samples: np.ndarray, low_env: np.ndarray, sr: int
                 best_lag = ilag + delta
 
     bpm = 60.0 * fps / best_lag
-    # Normalize extreme half/double tempos into DJ club range (85..170)
-    while bpm < 84.0:
+
+    # Octave Disambiguation: prevent genuine 150-196 BPM tracks from being collapsed to 75-98 BPM
+    if 74.0 <= bpm <= 102.0 and bpm * 2.0 <= 198.0:
+        dbl_lag = int(round(best_lag * 0.5))
+        base_lag = int(round(best_lag))
+        if 2 <= dbl_lag < len(ac) - 2 and base_lag < len(ac) - 1:
+            ac_base = max(1e-6, float(np.max(ac[max(1, base_lag - 1) : base_lag + 2])))
+            ac_dbl = float(np.max(ac[max(1, dbl_lag - 1) : dbl_lag + 2]))
+            hi_ratio = 0.0
+            if ac_hi is not None:
+                hi_base = max(1e-6, float(np.max(ac_hi[max(1, base_lag - 1) : base_lag + 2])))
+                hi_dbl = float(np.max(ac_hi[max(1, dbl_lag - 1) : dbl_lag + 2]))
+                hi_ratio = hi_dbl / hi_base
+            # Strong rhythmic pulse at half-lag => true tempo is the double-time octave (e.g. 180 BPM, not 90)
+            if (ac_dbl / ac_base) >= 0.72 or (hi_ratio >= 0.84 and (ac_dbl / ac_base) >= 0.55):
+                bpm *= 2.0
+                best_lag *= 0.5
+
+    # Normalize only truly extreme outliers (preserve 74..198 BPM intact!)
+    while bpm < 74.0:
         bpm *= 2.0
-    while bpm > 170.0:
+    while bpm > 198.0:
         bpm *= 0.5
     bpm = round(bpm, 2)
 
@@ -1130,7 +1165,7 @@ def realign_track_grid_and_phrases(
     low, mid, high = _compute_three_band_envelopes(samples, sr)
     full = np.abs(samples)
 
-    det_bpm, det_first_ms = _estimate_bpm_and_downbeat(samples, low, sr)
+    det_bpm, det_first_ms = _estimate_bpm_and_downbeat(samples, low, sr, high_env=high)
     use_bpm = round(float(bpm), 2) if (bpm and float(bpm) >= 50) else det_bpm
     use_first = int(first_beat_ms) if (first_beat_ms is not None and lock_first_beat) else det_first_ms
 
@@ -1265,7 +1300,7 @@ def analyze_full_track(
     low, mid, high = _compute_three_band_envelopes(samples, sr)
     full = np.abs(samples)
 
-    raw_bpm, raw_first_beat_ms = _estimate_bpm_and_downbeat(samples, low, sr)
+    raw_bpm, raw_first_beat_ms = _estimate_bpm_and_downbeat(samples, low, sr, high_env=high)
     bpm = raw_bpm
     first_beat_ms, phrases, cues = _align_downbeat_and_phrases(
         low, mid, high, full, sr, bpm, raw_first_beat_ms, duration_sec, lock_first_beat=False

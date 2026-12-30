@@ -328,22 +328,32 @@
     mean /= maxFrames;
     for (let i = 0; i < maxFrames; i++) onset[i] -= mean;
 
-    const minLag = Math.max(10, Math.floor(fps * 60 / 176));
-    const maxLag = Math.min(maxFrames - 10, Math.ceil(fps * 60 / 82));
+    const minLag = Math.max(8, Math.floor(fps * 60 / 198));
+    const maxLag = Math.min(maxFrames - 10, Math.ceil(fps * 60 / 68));
     let bestLag = Math.round(fps * 60 / 124);
     let bestScore = -1e9;
+    const acMap = new Float32Array(maxLag + 2);
     for (let lag = minLag; lag <= maxLag; lag++) {
       let acc = 0;
       const lim = maxFrames - lag;
       for (let i = 0; i < lim; i += 2) acc += onset[i] * onset[i + lag];
-      const bpm = 60 * fps / lag;
-      const prior = Math.exp(-0.5 * Math.pow((bpm - 126) / 34, 2));
-      const score = acc * (0.78 + 0.22 * prior);
+      acMap[lag] = acc;
+      const bpmC = 60 * fps / lag;
+      const pClub = Math.exp(-0.5 * Math.pow((bpmC - 128) / 30, 2));
+      const pFast = 0.92 * Math.exp(-0.5 * Math.pow((bpmC - 174) / 20, 2));
+      const score = acc * (0.80 + 0.20 * Math.max(pClub, pFast));
       if (score > bestScore) { bestScore = score; bestLag = lag; }
     }
     let bpm = 60 * fps / bestLag;
-    while (bpm < 84) bpm *= 2;
-    while (bpm > 176) bpm *= 0.5;
+    // Octave disambiguation for 150-198 BPM tracks misread as 75-99 BPM
+    if (bpm >= 74 && bpm <= 102 && bpm * 2 <= 198) {
+      const dblLag = Math.round(bestLag * 0.5);
+      if (dblLag >= minLag && acMap[bestLag] > 0 && (acMap[dblLag] / acMap[bestLag]) >= 0.72) {
+        bpm *= 2;
+      }
+    }
+    while (bpm < 74) bpm *= 2;
+    while (bpm > 198) bpm *= 0.5;
     return Number(bpm.toFixed(1));
   }
 
@@ -979,8 +989,25 @@
       return jsonResp({ ok: true, total: 0, matched: cnt });
     }
 
-    if (path === '/api/tracks/' || path.endsWith('/transpose') || path.endsWith('/grid-align')) {
-      return jsonResp({ detail: '网页版暂不支持 FFmpeg 离线改调与精细网格重写，请下载 macOS / Windows 桌面版解锁完整硬件写盘与无损转调！' }, 400);
+    const mGridAlign = path.match(/^\/api\/tracks\/([^/]+)\/grid-align$/);
+    if (mGridAlign && method === 'POST') {
+      const tid = decodeURIComponent(mGridAlign[1]);
+      const tr = store.tracks.find((t) => t.id === tid);
+      if (!tr) return jsonResp({ detail: 'Not found' }, 404);
+      const act = body.action || 'set_bpm';
+      let nextBpm = Number(tr.bpm || 120);
+      if (act === 'double') nextBpm = Math.min(240, Number((nextBpm * 2).toFixed(2)));
+      else if (act === 'half') nextBpm = Math.max(45, Number((nextBpm * 0.5).toFixed(2)));
+      else if (act === 'set_bpm' && Number(body.bpm) >= 45) nextBpm = Math.min(240, Number(Number(body.bpm).toFixed(2)));
+      else if (act === 'nudge') tr.first_beat_ms = Math.max(0, Math.round((tr.first_beat_ms || 0) + Number(body.delta_ms || 0)));
+      else if (act === 'set_downbeat') tr.first_beat_ms = Math.max(0, Math.round(Number(body.time_ms || 0)));
+      tr.bpm = nextBpm;
+      tr.edm_style = nextBpm >= 158 ? 'dnb' : nextBpm >= 139 || nextBpm < 105 ? 'bass_trap' : nextBpm >= 131 ? 'techno' : 'house';
+      return jsonResp({ ok: true, track: tr });
+    }
+
+    if (path === '/api/tracks/' || path.endsWith('/transpose')) {
+      return jsonResp({ detail: '网页版暂不支持 FFmpeg 离线改调，请下载 macOS / Windows 桌面版解锁完整硬件写盘与无损转调！' }, 400);
     }
 
     return jsonResp({ ok: true });
