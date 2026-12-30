@@ -52,7 +52,9 @@
         <span data-i18n="exportUsb">导出 XDJ-RX3 U 盘</span>
       </button>
 
-      <button class="tb-btn icon-only" id="btn-shortcuts-help" type="button" title="键盘打碟快捷键：Space(播停A) · Shift+Space(播停B) · 1-4(A Cue) · 7-0(B Cue) · B(瞬切低音Bass Swap) · ←/→(横推) · C(横推居中) · M(预听衔接)">⌨</button>
+      <button class="tb-btn icon-only" id="btn-shortcuts-help" type="button" aria-label="键盘打碟快捷键" title="键盘打碟快捷键：Space(播停A) · Shift+Space(播停B) · 1-4(A Cue) · 7-0(B Cue) · B(瞬切低音Bass Swap) · ←/→(横推) · C(横推居中) · M(预听衔接)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><line x1="6" y1="10" x2="6.01" y2="10"/><line x1="10" y1="10" x2="10.01" y2="10"/><line x1="14" y1="10" x2="14.01" y2="10"/><line x1="18" y1="10" x2="18.01" y2="10"/><line x1="7" y1="15" x2="17" y2="15"/></svg>
+      </button>
       <button class="tb-btn icon-only" id="btn-lang" type="button" title="切换中英文">EN</button>
       <button class="tb-btn icon-only danger" id="btn-quit" type="button" title="关闭后台服务并退出软件">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
@@ -593,7 +595,7 @@
   </div>
 
   <!-- Modal 5: Setlist Doctor (Full-Set Diagnosis & One-Click Polish) -->
-  <div class="modal-backdrop" id="modal-harmony-audit">
+  <div class="modal-backdrop" id="modal-harmony-audit" role="dialog" aria-modal="true" aria-label="歌单深度诊断与一键完善">
     <div class="modal modal-xl">
       <div class="modal-head">
         <h3>歌单深度诊断 &amp; 一键完善（Setlist Doctor）</h3>
@@ -661,7 +663,7 @@
     </div>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="./web-engine.js"></script>
   <script src="./mixer.js"></script>
