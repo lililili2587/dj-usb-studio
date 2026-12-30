@@ -1069,7 +1069,8 @@
       }
       if (platterEl) {
         if (t && t.artwork_file) {
-          platterEl.style.backgroundImage = `url('/api/artwork/${encodeURIComponent(t.artwork_file)}')`;
+          const artSrc = t.artwork_file.startsWith('http') ? t.artwork_file : `/api/artwork/${encodeURIComponent(t.artwork_file)}`;
+          platterEl.style.backgroundImage = `url('${artSrc}')`;
         } else {
           platterEl.style.backgroundImage = '';
         }

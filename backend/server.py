@@ -37,6 +37,7 @@ from .audio_dsp import (
     shift_camelot_key,
 )
 from .dj_mix_engine import MIX_TECHNIQUES, build_mix_plan, get_techniques_by_style
+from .metadata_enricher import enrich_track_metadata, needs_enrichment
 from .db import (
     ARTWORK_CACHE_DIR,
     DATA_DIR,
@@ -435,6 +436,16 @@ def api_bind_local_file(track_id: str, payload: Dict[str, Any] = Body(...)) -> D
             dsp["original_musical_key"] = dsp["musical_key"]
             dsp["transpose_semitones"] = 0
             updated = upsert_track(dsp)
+        except Exception:
+            pass
+    # Auto-enrich missing cover artwork & album/genre/year for tagless WAVs!
+    if payload.get("auto_enrich", True) and updated and needs_enrichment(updated):
+        try:
+            enr = enrich_track_metadata(updated, force=False)
+            if enr.get("matched") and enr.get("patch"):
+                enr_patch = dict(enr["patch"])
+                enr_patch["id"] = track_id
+                updated = upsert_track(enr_patch)
         except Exception:
             pass
     return {"ok": True, "track": updated}
@@ -923,12 +934,29 @@ async def api_upload_audio_to_playlist(playlist_id: str, file: UploadFile = File
     probe["match_score"] = 1.0
     saved = upsert_track(probe, playlist_id=target_pl)
     try:
-        dsp = analyze_full_track(str(saved_path), compute_pioneer_buffers=False)
+        dsp = analyze_full_track(
+            str(saved_path),
+            compute_pioneer_buffers=False,
+            genre_tag=str(probe.get("genre") or ""),
+            title=str(probe.get("title") or ""),
+        )
         dsp["id"] = saved["id"]
         saved = upsert_track(dsp)
     except Exception:
         pass
-    return {"ok": True, "bound_existing": False, "track": saved}
+    # Auto-fetch high-res cover artwork & album/genre/year for tagless WAV/audio drops!
+    enriched_info = None
+    if saved and needs_enrichment(saved):
+        try:
+            enr = enrich_track_metadata(saved, force=False)
+            if enr.get("matched") and enr.get("patch"):
+                enr_patch = dict(enr["patch"])
+                enr_patch["id"] = saved["id"]
+                saved = upsert_track(enr_patch)
+                enriched_info = {"provider": enr.get("provider"), "fields": list(enr["patch"].keys())}
+        except Exception:
+            pass
+    return {"ok": True, "bound_existing": False, "track": saved, "enriched": enriched_info}
 
 
 @app.post("/api/import/text-or-csv")
@@ -1066,11 +1094,92 @@ def api_start_analyze(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
                         patch["energy"] = dsp["energy"]
                     if not tr.get("cues"):
                         patch["cues"] = dsp["cues"]
-                    upsert_track(patch)
+                    saved_tr = upsert_track(patch)
+                    # Auto-enrich missing cover artwork & catalog metadata during batch analysis
+                    if saved_tr and needs_enrichment(saved_tr):
+                        try:
+                            enr = enrich_track_metadata(saved_tr, force=False)
+                            if enr.get("matched") and enr.get("patch"):
+                                ep = dict(enr["patch"])
+                                ep["id"] = tr["id"]
+                                upsert_track(ep)
+                        except Exception:
+                            pass
                 except Exception as exc:
                     JOBS[job_id]["errors"].append(f"{tr.get('title')}: {exc}")
             JOBS[job_id]["status"] = "done"
-            JOBS[job_id]["message"] = f"整曲分析完成（{len(targets)} 首）"
+            JOBS[job_id]["message"] = f"整曲分析与封面补全完成（{len(targets)} 首）"
+        except Exception as exc:
+            JOBS[job_id]["status"] = "error"
+            JOBS[job_id]["message"] = str(exc)
+
+    threading.Thread(target=_run, daemon=True).start()
+    return {"ok": True, "job_id": job_id, "total": len(targets)}
+
+
+# ==========================================
+# Online Artwork & Metadata Auto-Enrichment API
+# ==========================================
+@app.post("/api/tracks/{track_id}/enrich")
+def api_enrich_single_track(track_id: str, payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
+    """Match high-res cover artwork, album, genre & release year online for a single track (great for tagless WAVs)."""
+    tr = get_track(track_id)
+    if not tr:
+        raise HTTPException(404, "Track not found")
+    force = bool((payload or {}).get("force", False))
+    enr = enrich_track_metadata(tr, force=force)
+    updated = tr
+    if enr.get("matched") and enr.get("patch"):
+        ep = dict(enr["patch"])
+        ep["id"] = track_id
+        updated = upsert_track(ep)
+    return {
+        "ok": True,
+        "matched": bool(enr.get("matched")),
+        "provider": enr.get("provider", ""),
+        "score": enr.get("score", 0.0),
+        "updated_fields": list((enr.get("patch") or {}).keys()),
+        "track": updated,
+    }
+
+
+@app.post("/api/enrich")
+def api_batch_enrich(payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
+    """Batch-enrich missing cover artwork & catalog metadata for all tracks in a playlist."""
+    playlist_id = str((payload or {}).get("playlist_id") or "all")
+    force = bool((payload or {}).get("force", False))
+    targets = [t for t in list_tracks(playlist_id) if force or needs_enrichment(t)]
+
+    job_id = f"enrich-{uuid.uuid4().hex[:10]}"
+    JOBS[job_id] = {
+        "id": job_id,
+        "type": "enrich",
+        "status": "running",
+        "current": 0,
+        "total": len(targets),
+        "matched_count": 0,
+        "message": "正在联网匹配缺封面与缺失信息…",
+        "errors": [],
+    }
+
+    def _run() -> None:
+        matched_cnt = 0
+        try:
+            for idx, tr in enumerate(targets, start=1):
+                JOBS[job_id]["current"] = idx
+                JOBS[job_id]["message"] = f"[{idx}/{len(targets)}] 正在匹配封面与专辑：{tr.get('artist')} - {tr.get('title')}"
+                try:
+                    enr = enrich_track_metadata(tr, force=force)
+                    if enr.get("matched") and enr.get("patch"):
+                        ep = dict(enr["patch"])
+                        ep["id"] = tr["id"]
+                        upsert_track(ep)
+                        matched_cnt += 1
+                        JOBS[job_id]["matched_count"] = matched_cnt
+                except Exception as exc:
+                    JOBS[job_id]["errors"].append(f"{tr.get('title')}: {exc}")
+            JOBS[job_id]["status"] = "done"
+            JOBS[job_id]["message"] = f"封面与信息补全完成：成功匹配 {matched_cnt} / {len(targets)} 首"
         except Exception as exc:
             JOBS[job_id]["status"] = "error"
             JOBS[job_id]["message"] = str(exc)

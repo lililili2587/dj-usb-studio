@@ -72,7 +72,8 @@
       filterAll: '全部',
       filterMatched: '已匹配',
       filterUnmatched: '缺文件',
-      smartOrder: '一键智能排歌',
+      enrichCovers: '补全封面',
+      smartOrder: '智能排歌',
       dragHint: '💡 提示：直接拖动任意曲目卡片即可自由调整 XDJ-RX3 U 盘上的最终排歌顺序；点击「🎧 听衔接」可立即用整曲预听上首 Outro → 本首 Intro 的真实混音手感。'
     },
     en: {
@@ -94,6 +95,7 @@
       filterAll: 'All',
       filterMatched: 'Matched',
       filterUnmatched: 'Missing File',
+      enrichCovers: 'Auto Artwork',
       smartOrder: 'Smart Sequence',
       dragHint: '💡 Tip: Drag any card to reorder your XDJ-RX3 USB setlist. Click "🎧 Hear Mix" to audition the full-track Outro → Intro transition.'
     }
@@ -635,11 +637,11 @@
               ${state.activePlaylistId !== 'all' ? '<span class="drag-handle" title="拖动调整排歌顺序">⋮⋮</span>' : ''}
               <span class="order-num">${String(idx + 1).padStart(2, '0')}</span>
               ${t.artwork_file
-                ? `<img class="track-art" src="/api/artwork/${encodeURIComponent(t.artwork_file)}" alt="" />`
+                ? `<img class="track-art" src="${t.artwork_file.startsWith('http') ? escapeHtml(t.artwork_file) : `/api/artwork/${encodeURIComponent(t.artwork_file)}`}" alt="" />`
                 : `<div class="track-art">♪</div>`}
               <div class="track-head-text">
                 <div class="track-title" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</div>
-                <div class="track-artist" title="${escapeHtml(t.artist)}">${escapeHtml(t.artist)} ${t.duration ? `· ${formatTime(t.duration)}` : ''}</div>
+                <div class="track-artist" title="${escapeHtml(`${t.artist}${t.album ? ` · ${t.album}` : ''}${t.year ? ` (${t.year})` : ''}`)}">${escapeHtml(t.artist)}${t.album ? ` · ${escapeHtml(t.album)}` : ''}${t.year ? ` (${t.year})` : ''}${t.duration ? ` · ${formatTime(t.duration)}` : ''}</div>
               </div>
               <div class="track-core-stats">
                 <span class="stat-bpm">${t.bpm ? Number(t.bpm).toFixed(1) : '--'}</span>
@@ -674,6 +676,7 @@
                 ${!hasFile && t.source_url ? `<a class="act-btn" href="${escapeHtml(t.source_url)}" target="_blank" rel="noopener" style="text-decoration:none;" title="打开原试听/购买页面">原链接</a>` : ''}
               </div>
               <div class="act-group-right">
+                ${hasFile ? `<button class="act-btn" data-enrich-track="${escapeHtml(t.id)}" type="button" title="联网匹配高清封面、专辑、流派与发行年份">${t.artwork_file ? '配图' : '补封面'}</button>` : ''}
                 ${hasFile ? `<button class="act-btn" data-open-grid="${escapeHtml(t.id)}" type="button" title="Beatgrid 与乐段对齐">网格</button>` : ''}
                 ${hasFile ? `<button class="act-btn" data-open-tp="${escapeHtml(t.id)}" type="button" title="整曲改调">${Number(t.transpose_semitones) ? `${Number(t.transpose_semitones) > 0 ? `+${t.transpose_semitones}` : t.transpose_semitones}st` : '改调'}</button>` : ''}
                 ${hasFile ? `<button class="act-btn" data-bind-file="${escapeHtml(t.id)}" type="button" title="替换本地音频文件">换文件</button>` : ''}
@@ -761,6 +764,34 @@
       btn.addEventListener('click', () => {
         const tr = state.tracks.find((x) => x.id === btn.getAttribute('data-open-grid'));
         if (tr) openGridModal(tr);
+      });
+    });
+    grid.querySelectorAll('[data-enrich-track]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tid = btn.getAttribute('data-enrich-track');
+        const tr = state.tracks.find((x) => x.id === tid);
+        if (!tr) return;
+        const origTxt = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '匹配中…';
+        try {
+          const res = await api(`/api/tracks/${encodeURIComponent(tid)}/enrich`, {
+            method: 'POST',
+            body: JSON.stringify({ force: Boolean(tr.artwork_file) })
+          });
+          if (res.matched && res.track) {
+            await refreshState();
+            const alb = res.track.album ? `《${res.track.album}》` : '';
+            showToast(`已从 ${res.provider || '音乐库'} 补全封面与信息${alb}！`, 3400);
+          } else {
+            showToast('未找到高置信度匹配（可检查歌名/歌手格式后重试）');
+          }
+        } catch (err) {
+          showToast(`匹配失败：${err.message}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origTxt;
+        }
       });
     });
     grid.querySelectorAll('[data-mix-prev]').forEach((btn) => {
@@ -1040,6 +1071,25 @@
 
   document.querySelectorAll('#col-switcher .seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => applyCols(Number(btn.getAttribute('data-cols'))));
+  });
+
+  document.getElementById('btn-enrich-all')?.addEventListener('click', async () => {
+    try {
+      const jobRes = await api('/api/enrich', {
+        method: 'POST',
+        body: JSON.stringify({ playlist_id: state.activePlaylistId, force: false })
+      });
+      if (!jobRes.total) {
+        showToast('当前歌单中所有曲目封面与专辑信息都已完整');
+        return;
+      }
+      pollJob(jobRes.job_id, (job) => {
+        refreshState();
+        showToast(job.message || '封面与信息补全完成！', 3400);
+      });
+    } catch (e) {
+      showToast(`批量补全失败：${e.message}`);
+    }
   });
 
   document.getElementById('btn-smart-sequence')?.addEventListener('click', async () => {

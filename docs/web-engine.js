@@ -809,6 +809,30 @@
     return new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
   }
 
+  async function enrichTrackInBrowser(tr, force = false) {
+    if (!tr || (!force && tr.artwork_file && tr.album)) return { matched: false };
+    const clean = (s) => String(s || '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/\b(original mix|extended mix|wav|mp3|flac)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+    const q = clean(`${tr.artist === 'Local Track' ? '' : tr.artist} ${tr.title}`);
+    if (!q) return { matched: false };
+    try {
+      const resp = await origFetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=5`);
+      if (!resp.ok) return { matched: false };
+      const data = await resp.json();
+      const hit = (data.results || [])[0];
+      if (!hit) return { matched: false };
+      const art = String(hit.artworkUrl100 || '').replace(/\/\d+x\d+bb\./, '/600x600bb.');
+      if (art && (force || !tr.artwork_file)) tr.artwork_file = art;
+      if (hit.collectionName && (force || !tr.album)) tr.album = hit.collectionName;
+      if (hit.primaryGenreName && (force || !tr.genre)) tr.genre = hit.primaryGenreName;
+      if (hit.artistName && (force || !tr.artist || tr.artist === 'Local Track')) tr.artist = hit.artistName;
+      const ym = String(hit.releaseDate || '').match(/\b(19\d{2}|20\d{2})\b/);
+      if (ym && (force || !tr.year)) tr.year = Number(ym[1]);
+      return { matched: Boolean(art || hit.collectionName), provider: 'iTunes' };
+    } catch {
+      return { matched: false };
+    }
+  }
+
   const origFetch = global.fetch.bind(global);
   global.fetch = async (input, init = {}) => {
     const urlStr = typeof input === 'string' ? input : input.url;
@@ -878,6 +902,7 @@
       const f = init.body.get('file');
       if (f) {
         const { blobUrl, track } = await analyzeLocalFileInBrowser(f);
+        await enrichTrackInBrowser(track, false);
         audioBlobMap.set(track.id, blobUrl);
         store.tracks.push(track);
         store.playlistOrder[targetPl] = store.playlistOrder[targetPl] || [];
@@ -931,6 +956,27 @@
       const picker = document.getElementById('web-audio-picker');
       if (picker) picker.click();
       return jsonResp({ ok: false, path: '' });
+    }
+
+    const mEnrichOne = path.match(/^\/api\/tracks\/([^/]+)\/enrich$/);
+    if (mEnrichOne && method === 'POST') {
+      const tid = decodeURIComponent(mEnrichOne[1]);
+      const tr = store.tracks.find((t) => t.id === tid);
+      if (!tr) return jsonResp({ detail: 'Not found' }, 404);
+      const res = await enrichTrackInBrowser(tr, Boolean(body.force));
+      return jsonResp({ ok: true, matched: res.matched, provider: res.provider || 'iTunes', track: tr });
+    }
+
+    if (path === '/api/enrich' && method === 'POST') {
+      const targets = getTracksForPlaylist(body.playlist_id || 'default');
+      let cnt = 0;
+      for (const tr of targets) {
+        if (!tr.id.startsWith('demo-')) {
+          const r = await enrichTrackInBrowser(tr, Boolean(body.force));
+          if (r.matched) cnt++;
+        }
+      }
+      return jsonResp({ ok: true, total: 0, matched: cnt });
     }
 
     if (path === '/api/tracks/' || path.endsWith('/transpose') || path.endsWith('/grid-align')) {
