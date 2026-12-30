@@ -335,8 +335,9 @@
             <span data-i18n="enrichCovers">补全封面</span>
           </button>
 
-          <button class="btn sm" id="btn-harmony-audit" type="button" title="扫描整张歌单的调性冲突与大跨速跳变，一键生成改调修复方案">
-            <span>和声体检</span>
+          <button class="btn sm doctor-btn" id="btn-harmony-audit" type="button" title="深度体检当前歌单的调性碰撞、BPM断崖、倍速误差、能量曲线与RX3隐患，并支持一键完善">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+            <span>歌单诊断 &amp; 完善</span>
           </button>
 
           <div class="smart-seq-group">
@@ -389,15 +390,15 @@
   <div class="modal-backdrop" id="modal-import">
     <div class="modal">
       <div class="modal-head">
-        <h3><span data-i18n="importModalTitle">导入在线歌单 / Chrome 插件同步包</span></h3>
+        <h3><span data-i18n="importModalTitle">导入已有歌单（Rekordbox XML / M3U / CSV / 插件包）</span></h3>
         <button class="close-btn" data-close-modal="modal-import" type="button">×</button>
       </div>
-      <p class="modal-desc" data-i18n="importModalDesc">粘贴 Quick Music Preview 导出的 CSV / .djusb.json 内容，或每行一首「歌手 - 歌名」。导入后会自动匹配你已关联的本机音乐文件。</p>
+      <p class="modal-desc" data-i18n="importModalDesc">支持导入 <strong>rekordbox.xml</strong>、<strong>.m3u/.m3u8</strong>（自动读取原曲本地路径）、CSV、.djusb.json 或每行「歌手 - 歌名」。导入后可直接点「歌单诊断 &amp; 完善」自动排查问题并优化全单！</p>
       <input class="text-input" id="import-playlist-name" type="text" placeholder="可选：新建歌单名称（留空则导入当前歌单）" />
-      <textarea class="textarea-input" id="import-textarea" rows="9" placeholder="粘贴 CSV 或每行一首：&#10;Atze Ton - Bang The Box&#10;Bicep - Glue&#10;Fred again.. - Delilah"></textarea>
+      <textarea class="textarea-input" id="import-textarea" rows="9" placeholder="粘贴 rekordbox.xml / .m3u8 / CSV 或每行一首：&#10;Atze Ton - Bang The Box&#10;Bicep - Glue&#10;Lebanon Hanover - Gallowdance"></textarea>
       <div class="modal-foot">
-        <button class="btn" id="btn-import-csv-file" type="button">从本地文件读取</button>
-        <input type="file" id="import-file-input" accept=".djusb.json,.json,.csv,.txt,.m3u,.m3u8" style="display:none;" />
+        <button class="btn" id="btn-import-csv-file" type="button">从本地文件读取 (.xml/.m3u/.csv/.json)</button>
+        <input type="file" id="import-file-input" accept=".xml,.m3u,.m3u8,.djusb.json,.json,.csv,.txt" style="display:none;" />
         <button class="btn primary" id="btn-import-confirm" type="button">开始导入并自动匹配</button>
       </div>
     </div>
@@ -579,14 +580,54 @@
     </div>
   </div>
 
-  <!-- Modal 5: Setlist Harmony & Transition Audit -->
+  <!-- Modal 5: Setlist Doctor (Full-Set Diagnosis & One-Click Polish) -->
   <div class="modal-backdrop" id="modal-harmony-audit">
-    <div class="modal modal-lg">
+    <div class="modal modal-xl">
       <div class="modal-head">
-        <h3>整场 Set 和声与衔接体检</h3>
+        <h3>歌单深度诊断 &amp; 一键完善（Setlist Doctor）</h3>
         <button class="close-btn" data-close-modal="modal-harmony-audit" type="button">×</button>
       </div>
-      <div class="audit-summary" id="audit-summary"></div>
+      <div class="doctor-hero" id="doctor-hero">
+        <div class="doctor-score-box" id="doctor-score-box">
+          <div class="doctor-score-num" id="doctor-score-num">--</div>
+          <div class="doctor-score-meta">
+            <div class="doctor-grade-row">
+              <span class="doctor-grade-pill" id="doctor-grade-pill">—</span>
+              <span class="doctor-delta-pill" id="doctor-delta-pill" style="display:none;"></span>
+            </div>
+            <div class="doctor-set-stats" id="audit-summary">正在扫描当前歌单…</div>
+          </div>
+        </div>
+        <div class="doctor-bars" id="doctor-bars"></div>
+      </div>
+
+      <div class="doctor-polish-box" id="doctor-polish-box">
+        <div class="doctor-polish-top">
+          <label class="doctor-curve-label">
+            <span>目标演出曲线：</span>
+            <select class="text-input doctor-curve-select" id="doctor-curve-select">
+              <option value="auto">智能择优（自动匹配最高分曲线）</option>
+              <option value="warmup">暖场渐升（从低到高顺滑爬坡）</option>
+              <option value="peak_wave">炸场双峰（双高潮 + 缓冲呼吸）</option>
+              <option value="harmonic_dark">暗潮调性流（和声优先 + 兼容半倍速）</option>
+              <option value="bpm_smooth">平顺 BPM 流（严控速度跨度）</option>
+            </select>
+          </label>
+          <div class="doctor-polish-btns">
+            <button class="btn sm" id="btn-doctor-enrich-covers" type="button" style="display:none;">一键补全缺失封面</button>
+            <button class="btn emerald sm" id="btn-doctor-apply-all" type="button">一键完善当前歌单</button>
+          </div>
+        </div>
+        <div class="doctor-opt-checks">
+          <label><input type="checkbox" id="doc-opt-reorder" checked /> 智能重排优化顺序</label>
+          <label><input type="checkbox" id="doc-opt-cues" checked /> 自动写入全单 Mix Out (Cue D) / Mix In (Cue A)</label>
+          <label><input type="checkbox" id="doc-opt-octave" checked /> 修正明显倍速/半速 BPM 误差</label>
+          <label><input type="checkbox" id="doc-opt-dedup" checked /> 清理重复曲目</label>
+        </div>
+      </div>
+
+      <div class="doctor-bridge-box" id="doctor-bridge-box" style="display:none;"></div>
+
       <div class="audit-list" id="audit-list"></div>
       <div class="modal-foot">
         <button class="btn" data-close-modal="modal-harmony-audit" type="button">关闭</button>
@@ -601,7 +642,7 @@
         <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       </div>
       <div style="font-size:16px;font-weight:700;">松开鼠标立即导入到 DJ USB Studio</div>
-      <div style="font-size:12px;color:#9ca3af;">支持 Chrome 插件同步包 (.djusb.json) · CSV / 歌单文本 · 本地音频文件</div>
+      <div style="font-size:12px;color:#9ca3af;">支持 <strong>Rekordbox XML</strong> · <strong>.m3u/.m3u8</strong> · 插件同步包 (.djusb.json) · CSV · 批量本地音频文件</div>
     </div>
   </div>
 

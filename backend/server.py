@@ -38,6 +38,7 @@ from .audio_dsp import (
 )
 from .dj_mix_engine import MIX_TECHNIQUES, build_mix_plan, get_techniques_by_style
 from .metadata_enricher import enrich_track_metadata, needs_enrichment
+from .setlist_doctor import diagnose_setlist, parse_m3u_playlist, parse_rekordbox_xml
 from .db import (
     ARTWORK_CACHE_DIR,
     DATA_DIR,
@@ -178,26 +179,29 @@ def api_pick_audio_file(prompt: str = "选择要绑定的本地音频文件") ->
     return {"ok": bool(selected), "path": selected}
 
 
+def _enrich_track_for_ui(t: Dict[str, Any]) -> Dict[str, Any]:
+    if t.get("file_path"):
+        ok, msg = check_xdj_rx3_compatibility(t)
+        t["xdj_native"] = ok
+        t["xdj_note"] = msg
+    else:
+        t["xdj_native"] = False
+        t["xdj_note"] = "未匹配本地文件"
+    eff_style, eff_dp = infer_style_and_drop_from_track(t)
+    if not t.get("edm_style"):
+        t["edm_style"] = eff_style
+    if not t.get("drop_profile"):
+        t["drop_profile"] = eff_dp
+    return t
+
+
 # ==========================================
 # Playlists & Tracks CRUD + Reordering
 # ==========================================
 @app.get("/api/state")
 def api_state(playlist_id: str = "default") -> Dict[str, Any]:
     pls = list_playlists()
-    tracks = list_tracks(playlist_id)
-    for t in tracks:
-        if t.get("file_path"):
-            ok, msg = check_xdj_rx3_compatibility(t)
-            t["xdj_native"] = ok
-            t["xdj_note"] = msg
-        else:
-            t["xdj_native"] = False
-            t["xdj_note"] = "未匹配本地文件"
-        eff_style, eff_dp = infer_style_and_drop_from_track(t)
-        if not t.get("edm_style"):
-            t["edm_style"] = eff_style
-        if not t.get("drop_profile"):
-            t["drop_profile"] = eff_dp
+    tracks = [_enrich_track_for_ui(t) for t in list_tracks(playlist_id)]
     return {
         "ok": True,
         "playlists": pls,
@@ -404,6 +408,146 @@ def api_apply_mix_cues(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
         updated_b = upsert_track({"id": id_b, "cues": cues_b})
 
     return {"ok": True, "track_a": updated_a, "track_b": updated_b}
+
+
+# ==========================================
+# Setlist Doctor — Full-Set Diagnosis & One-Click Polish
+# ==========================================
+@app.post("/api/setlist/diagnose")
+def api_setlist_diagnose(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """Run comprehensive 5-dimension DJ setlist health check + Before/After optimization preview."""
+    playlist_id = str(payload.get("playlist_id") or "default").strip()
+    curve = str(payload.get("curve") or "auto").strip()
+    raw_tracks = list_tracks(playlist_id)
+    enriched_tracks = [_enrich_track_for_ui(t) for t in raw_tracks]
+    return diagnose_setlist(enriched_tracks, curve=curve)
+
+
+@app.post("/api/setlist/optimize")
+def api_setlist_optimize(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """One-click setlist perfection: fix octave BPMs, deduplicate, reorder to optimal curve, and write all transition Hot Cues."""
+    playlist_id = str(payload.get("playlist_id") or "default").strip()
+    curve = str(payload.get("curve") or "auto").strip()
+    do_octave = bool(payload.get("fix_octave_bpm", True))
+    do_dedup = bool(payload.get("remove_duplicates", True))
+    do_reorder = bool(payload.get("reorder", True))
+    do_cues = bool(payload.get("write_all_cues", True))
+
+    before_tracks = [_enrich_track_for_ui(t) for t in list_tracks(playlist_id)]
+    before_report = diagnose_setlist(before_tracks, curve=curve)
+    actions_taken: List[str] = []
+
+    # 1. Fix suspect half/double BPM tracks
+    octave_fixed = 0
+    if do_octave and before_report.get("octave_suspects"):
+        for sus in before_report["octave_suspects"]:
+            tid = sus["track_id"]
+            act = sus["action"]
+            tr = get_track(tid)
+            if not tr or not tr.get("file_path") or not Path(tr["file_path"]).is_file():
+                continue
+            try:
+                cur_bpm = float(tr.get("bpm") or 120.0)
+                target_bpm = min(240.0, round(cur_bpm * 2.0, 2)) if act == "double" else max(45.0, round(cur_bpm * 0.5, 2))
+                aligned = realign_track_grid_and_phrases(
+                    tr["file_path"],
+                    bpm=target_bpm,
+                    first_beat_ms=int(tr.get("first_beat_ms") or 0),
+                    lock_first_beat=True,
+                    genre_tag=str(tr.get("genre") or ""),
+                    title=str(tr.get("title") or ""),
+                )
+                patch = {
+                    "id": tid,
+                    "bpm": aligned["bpm"],
+                    "first_beat_ms": aligned["first_beat_ms"],
+                    "phrases": aligned["phrases"],
+                    "drop_profile": aligned.get("drop_profile", {}),
+                    "edm_style": aligned.get("edm_style", tr.get("edm_style", "")),
+                    "analyzed": True,
+                }
+                if int(tr.get("transpose_semitones") or 0) == 0:
+                    patch["original_bpm"] = aligned["bpm"]
+                upsert_track(patch)
+                octave_fixed += 1
+            except Exception:
+                pass
+        if octave_fixed:
+            actions_taken.append(f"修正 {octave_fixed} 首倍速/半速误差 BPM")
+
+    # 2. Remove duplicate tracks from this playlist
+    dedup_cnt = 0
+    if do_dedup and playlist_id != "all" and before_report.get("duplicate_ids"):
+        for dup_id in before_report["duplicate_ids"]:
+            try:
+                remove_track_from_playlist(playlist_id, dup_id)
+                dedup_cnt += 1
+            except Exception:
+                pass
+        if dedup_cnt:
+            actions_taken.append(f"清理 {dedup_cnt} 首重复曲目")
+
+    # 3. Re-diagnose with updated BPM/dedup state and reorder playlist to optimal curve
+    mid_tracks = [_enrich_track_for_ui(t) for t in list_tracks(playlist_id)]
+    mid_report = diagnose_setlist(mid_tracks, curve=curve)
+    chosen_curve = mid_report["preview"]["recommended_curve"]
+    if do_reorder and playlist_id != "all":
+        opt_ids = mid_report["preview"].get("optimized_track_ids") or []
+        if opt_ids:
+            reorder_playlist(playlist_id, opt_ids)
+            actions_taken.append(f"按「{chosen_curve}」曲线优化排歌顺序")
+
+    # 4. Write Mix Out (Cue D) & Mix In (Cue A) for every adjacent playable transition across the entire set!
+    cues_written_pairs = 0
+    if do_cues:
+        ordered_tracks = [_enrich_track_for_ui(t) for t in list_tracks(playlist_id)]
+        playable = [t for t in ordered_tracks if t.get("file_path")]
+        for idx in range(len(playable) - 1):
+            tr_a = playable[idx]
+            tr_b = playable[idx + 1]
+            try:
+                plan = build_mix_plan(tr_a, tr_b, style_override="auto", technique_override="auto")
+                sc = plan.get("suggested_cues") or {}
+                out_c = sc.get("track_a_out")
+                in_c = sc.get("track_b_in")
+                if out_c:
+                    fresh_a = get_track(tr_a["id"]) or tr_a
+                    cues_a = [c for c in (fresh_a.get("cues") or []) if int(c.get("hot_cue") or 0) != int(out_c.get("hot_cue") or 4)]
+                    cues_a.append({
+                        "hot_cue": int(out_c.get("hot_cue") or 4),
+                        "type": "cue",
+                        "time_ms": max(0, int(round(float(out_c.get("time_ms") or 0)))),
+                        "comment": str(out_c.get("comment") or "Mix Out")[:32],
+                    })
+                    cues_a.sort(key=lambda c: int(c.get("hot_cue") or 99))
+                    upsert_track({"id": tr_a["id"], "cues": cues_a})
+                if in_c:
+                    fresh_b = get_track(tr_b["id"]) or tr_b
+                    cues_b = [c for c in (fresh_b.get("cues") or []) if int(c.get("hot_cue") or 0) != int(in_c.get("hot_cue") or 1)]
+                    cues_b.append({
+                        "hot_cue": int(in_c.get("hot_cue") or 1),
+                        "type": "cue",
+                        "time_ms": max(0, int(round(float(in_c.get("time_ms") or 0)))),
+                        "comment": str(in_c.get("comment") or "Mix In")[:32],
+                    })
+                    cues_b.sort(key=lambda c: int(c.get("hot_cue") or 99))
+                    upsert_track({"id": tr_b["id"], "cues": cues_b})
+                cues_written_pairs += 1
+            except Exception:
+                pass
+        if cues_written_pairs:
+            actions_taken.append(f"自动写入 {cues_written_pairs} 处衔接的 Mix Out (Cue D) & Mix In (Cue A)")
+
+    after_tracks = [_enrich_track_for_ui(t) for t in list_tracks(playlist_id)]
+    after_report = diagnose_setlist(after_tracks, curve=chosen_curve)
+    return {
+        "ok": True,
+        "chosen_curve": chosen_curve,
+        "actions_taken": actions_taken,
+        "before_score": before_report["overall_score"],
+        "after_score": after_report["overall_score"],
+        "report": after_report,
+    }
 
 
 @app.post("/api/tracks/{track_id}/bind-file")
@@ -994,6 +1138,21 @@ def api_import_text_or_csv(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any
                 )
         except Exception:
             pass
+
+    # Auto-detect Pioneer Rekordbox XML export (imports crates + local audio file paths!)
+    if "<DJ_PLAYLISTS" in stripped_bom or "<COLLECTION" in stripped_bom:
+        xml_obj = parse_rekordbox_xml(stripped_bom)
+        if xml_obj:
+            if playlist_name and not xml_obj.get("crates"):
+                xml_obj["playlist_name"] = playlist_name
+            return api_import_from_extension(xml_obj)
+
+    # Auto-detect .m3u / .m3u8 playlists (preserves local audio paths + #EXTINF metadata!)
+    m3u_items = parse_m3u_playlist(stripped_bom)
+    if m3u_items:
+        return api_import_from_extension(
+            {"playlist_id": playlist_id if not playlist_name else "", "playlist_name": playlist_name, "tracks": m3u_items}
+        )
 
     parsed: List[Dict[str, Any]] = []
     # Detect CSV header (from Quick Music Preview CSV export)

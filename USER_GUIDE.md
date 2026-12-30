@@ -23,8 +23,8 @@
 | 版本 | 适合场景 | 获取与启动方式 |
 | :--- | :--- | :--- |
 | **🌐 在线网页版** | 零安装体验、随时演示排歌与 26 种换歌技巧 | 直接打开 [在线网页版](https://lililili2587.github.io/dj-usb-studio/)。自带 5 首多风格合成 Demo（含 Darkwave），也支持拖入本地音频浏览器离线分析（零上传），可导出 `rekordbox.xml` 与演出备忘单。 |
-| **🍎 macOS 原生版** | Mac 日常排歌、整曲改调、直写 XDJ-RX3 U 盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.1.0-macOS.zip` → 解压到固定目录 → 双击 **`Install-macOS.command`**（首次若提示未验证开发者，右键点「打开」）。安装后自动出现在「应用程序」与 Dock。 |
-| **🪟 Windows 版** | Win10/11 日常排歌、改调与直写 U 盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.1.0-Windows.zip` → 解压 → 双击 **`Install-Windows.bat`**，自动创建桌面无黑框单入口快捷方式 **DJ USB Studio**。 |
+| **🍎 macOS 原生版** | Mac 日常排歌、歌单诊断完善、改调与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.2.0-macOS.zip` → 解压到固定目录 → 双击 **`Install-macOS.command`**（首次若提示未验证开发者，右键点「打开」）。安装后自动出现在「应用程序」与 Dock。 |
+| **🪟 Windows 版** | Win10/11 日常排歌、歌单诊断完善与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.2.0-Windows.zip` → 解压 → 双击 **`Install-Windows.bat`**，自动创建桌面无黑框单入口快捷方式 **DJ USB Studio**。 |
 
 > **桌面版环境前提**：需本机已安装 **Python 3.10+** 与 **FFmpeg**（Mac 执行 `brew install ffmpeg`，Windows 执行 `winget install Gyan.FFmpeg`）。
 
@@ -54,9 +54,11 @@
 
 ---
 
-### 第 3 步：4 套曲线智能排歌、和声体检 & 整曲改调
-- **4 套演出曲线智能排歌**：在右上角下拉框选择演出弧线模板——**暖场渐升 / 炸场双峰 / 暗潮调性流 / 平顺 BPM 流**——再点 **「智能排歌」**，系统自动重排并保存歌单顺序。
-- **一键和声与衔接体检**：点右上角 **「和声体检」**，弹出整张歌单全部相邻曲目的诊断报告，自动标出所有调性跨度或大跨速跳变，并提供 **一键最小半音改调** 与 **直接试听衔接** 按钮。
+### 第 3 步：歌单深度诊断 & 一键完善（Setlist Doctor）
+如果你已经有一份现成的 DJ 歌单（本地音频文件夹、`rekordbox.xml` 或 `.m3u/.m3u8`），直接拖入或导入后点工具栏的 **「歌单诊断 & 完善」**：
+- **5 维度健康评分（0–100 / S–D 级）**：自动评估 **和声流畅度 / 速度平顺度 / 能量弧线 / 混音锚点准备度 / XDJ-RX3 硬件安全**。
+- **自动揪出 7 类现场隐患**：调性碰撞（给出最小半音一键改调）、BPM 断崖跳变（自动给出目标 BPM 与 Camelot 调性的 **过桥曲补歌建议**）、疑似倍速/半速误判（一键 `×2/÷2`）、开场过炸或连续 E5 疲劳、重复曲目、缺失 Hot Cue 与缺失封面、以及高危 `E-8305` 音频格式。
+- **优化前 → 优化后一键完善**：选择目标演出曲线（智能择优 / 暖场渐升 / 炸场双峰 / 暗潮调性流 / 平顺 BPM 流），预览预计提分幅度，点击 **「✨ 一键完善当前歌单」** 即可一次性完成 **倍速修正 + 去重 + 最优重排 + 自动写入全单所有衔接的 Mix Out (Cue D) & Mix In (Cue A)**！
 - **导出上机演出备忘单（Cue Sheet）**：点右上角 **「演出单」**，导出深色高对比度 HTML 备忘单（含排歌顺序、BPM、Camelot、推荐技法、A Out / B In 准确小节时间与 XDJ-RX3 操作口诀），手机查看或打印带去现场极方便。
 - **看懂衔接绿/橙圆点**：每首曲目（第 2 首起）的 **「▶ 听衔接」** 按钮旁都有一个圆点：
   - 🟢 **绿点**：与上一首 Camelot 调性和谐，可直接长混叠旋律；

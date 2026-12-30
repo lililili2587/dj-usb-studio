@@ -372,78 +372,160 @@
     });
   }
 
-  function openHarmonyAuditModal() {
+  async function openHarmonyAuditModal(curveOverride = null) {
     const modal = document.getElementById('modal-harmony-audit');
     const summaryEl = document.getElementById('audit-summary');
     const listEl = document.getElementById('audit-list');
+    const scoreNumEl = document.getElementById('doctor-score-num');
+    const gradeEl = document.getElementById('doctor-grade-pill');
+    const deltaEl = document.getElementById('doctor-delta-pill');
+    const barsEl = document.getElementById('doctor-bars');
+    const bridgeEl = document.getElementById('doctor-bridge-box');
+    const applyAllBtn = document.getElementById('btn-doctor-apply-all');
+    const enrichBtn = document.getElementById('btn-doctor-enrich-covers');
+    const curveSel = document.getElementById('doctor-curve-select');
     if (!modal || !summaryEl || !listEl) return;
 
-    const playable = getVisibleTracks().filter((t) => Boolean(t.file_path));
-    if (playable.length < 2) {
-      summaryEl.innerHTML = `<span>当前歌单至少需要 2 首已匹配本地音频才能执行和声与衔接体检。</span>`;
-      listEl.innerHTML = '';
-      modal.classList.add('visible');
+    const curve = curveOverride || curveSel?.value || 'auto';
+    modal.classList.add('visible');
+    summaryEl.textContent = '正在执行 5 维度整单深度诊断…';
+    listEl.innerHTML = '';
+
+    let report;
+    try {
+      report = await api('/api/setlist/diagnose', {
+        method: 'POST',
+        body: JSON.stringify({ playlist_id: state.activePlaylistId, curve })
+      });
+    } catch (err) {
+      summaryEl.textContent = `诊断失败：${err.message}`;
       return;
     }
 
-    let okCnt = 0;
-    let warnCnt = 0;
-    let jumpCnt = 0;
-    const rows = [];
+    const score = Number(report.overall_score || 0);
+    const grade = String(report.grade || 'B');
+    const preview = report.preview || {};
+    const sub = report.subscores || {};
 
-    for (let i = 0; i < playable.length - 1; i++) {
-      const a = playable[i];
-      const b = playable[i + 1];
-      const keyOk = !a.camelot || !b.camelot || camelotCompatible(a.camelot, b.camelot);
-      const br = bestBpmRatio(a.bpm, b.bpm);
-      const sugSemi = !keyOk ? suggestTransposeSemitones(a.camelot, b.camelot) : 0;
-      const sugCam = sugSemi ? shiftCamelotLocal(b.camelot, sugSemi) : '';
-      let cls = '';
-      let badge = '✅ 和谐且可对拍';
-      if (!br.canMatch) {
-        cls = 'jump';
-        jumpCnt++;
-        badge = `🔴 速度跨度 ${br.pct >= 0 ? '+' : ''}${br.pct.toFixed(1)}%（建议 Echo Out 硬切或调整顺序）`;
-      } else if (!keyOk) {
-        cls = 'warn';
-        warnCnt++;
-        badge = `🟡 调性跨度 ${a.camelot || '--'} → ${b.camelot || '--'}${sugSemi ? `（建议将下首改调 ${sugSemi > 0 ? `+${sugSemi}` : sugSemi}st → ${sugCam}）` : '（建议用 Echo Out 过渡）'}`;
+    if (scoreNumEl) {
+      scoreNumEl.textContent = String(score);
+      scoreNumEl.className = `doctor-score-num grade-${grade.toLowerCase()}`;
+    }
+    if (gradeEl) {
+      const gradeMap = { S: 'S 级 · 演出现场就绪', A: 'A 级 · 流畅高质', B: 'B 级 · 可进一步打磨', C: 'C 级 · 存在多处隐患', D: 'D 级 · 强烈建议优化' };
+      gradeEl.textContent = gradeMap[grade] || `${grade} 级`;
+    }
+    if (deltaEl) {
+      if (preview.score_delta > 0) {
+        deltaEl.style.display = 'inline-block';
+        deltaEl.textContent = `一键完善预计 ${preview.before_score} → ${preview.after_score} 分 (+${preview.score_delta})`;
       } else {
-        okCnt++;
+        deltaEl.style.display = 'none';
       }
-      rows.push({ idx: i, a, b, cls, badge, sugSemi, sugCam, br });
     }
 
-    summaryEl.innerHTML = `
-      <span class="pill fmt-ok">✅ 顺滑衔接 ${okCnt} 处</span>
-      <span class="pill fmt-miss">🟡 调性跨度 ${warnCnt} 处</span>
-      <span class="pill" style="background:rgba(244,63,94,0.14);color:#fda4af;border-color:rgba(244,63,94,0.35);">🔴 大跨速 ${jumpCnt} 处</span>
-      <span style="margin-left:auto;color:#9ca3af;">共检测 ${rows.length} 处相邻衔接</span>
-    `;
+    const styleSummary = Object.entries(report.style_distribution || {})
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([sid, cnt]) => `${(STYLE_META_MAP[sid]?.short || sid)}×${cnt}`)
+      .join(' · ');
+    summaryEl.textContent = `共 ${report.playable_count || 0}/${report.track_count || 0} 首本地音频 · 约 ${report.total_duration_min || 0} 分钟${styleSummary ? ` · ${styleSummary}` : ''}`;
 
-    listEl.innerHTML = rows
-      .map(
-        (r) => `
-        <div class="audit-row ${r.cls}">
+    if (barsEl) {
+      const dims = [
+        ['和声流畅', sub.harmony ?? 0],
+        ['速度平顺', sub.bpm_flow ?? 0],
+        ['能量弧线', sub.energy_arc ?? 0],
+        ['混音锚点', sub.transition_readiness ?? 0],
+        ['RX3 安全', sub.hardware_safety ?? 0]
+      ];
+      barsEl.innerHTML = dims
+        .map(([lbl, val]) => {
+          const cls = val >= 80 ? '' : val >= 60 ? 'mid' : 'low';
+          return `
+            <div class="doc-bar-row">
+              <span>${lbl}</span>
+              <div class="doc-bar-track"><div class="doc-bar-fill ${cls}" style="width:${Math.max(4, Math.min(100, val))}%"></div></div>
+              <span class="doc-bar-val">${val}</span>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    if (applyAllBtn) {
+      const canOpt = (report.playable_count || 0) >= 2;
+      applyAllBtn.disabled = !canOpt;
+      applyAllBtn.textContent = preview.score_delta > 0
+        ? `✨ 一键完善当前歌单（${preview.before_score} → ${preview.after_score} 分）`
+        : '✨ 一键重排并补齐全部 Hot Cue';
+    }
+    if (enrichBtn) {
+      const missArt = Number(preview.missing_artwork_count || 0);
+      enrichBtn.style.display = missArt > 0 ? 'inline-flex' : 'none';
+      enrichBtn.textContent = `补全 ${missArt} 首缺失封面`;
+    }
+
+    if (bridgeEl) {
+      const bridges = report.bridge_suggestions || [];
+      if (bridges.length > 0) {
+        bridgeEl.style.display = 'block';
+        bridgeEl.innerHTML = `
+          <div><strong>🌉 过桥曲补歌建议（解决大跨速断崖）：</strong></div>
+          ${bridges.map((b) => `<div style="margin-top:4px;">• ${escapeHtml(b.recipe_zh)}</div>`).join('')}
+        `;
+      } else {
+        bridgeEl.style.display = 'none';
+      }
+    }
+
+    const issues = report.issues || [];
+    if (issues.length === 0) {
+      listEl.innerHTML = `
+        <div class="audit-row" style="border-color:rgba(16,185,129,0.45);background:rgba(16,185,129,0.08);">
           <div class="audit-row-info">
-            <div class="audit-row-title">#${r.idx + 1} ${escapeHtml(r.a.title)} → #${r.idx + 2} ${escapeHtml(r.b.title)}</div>
-            <div class="audit-row-sub">${r.a.bpm ? Number(r.a.bpm).toFixed(1) : '--'} BPM (${escapeHtml(r.a.camelot || '--')}) → ${r.b.bpm ? Number(r.b.bpm).toFixed(1) : '--'} BPM (${escapeHtml(r.b.camelot || '--')}) · ${escapeHtml(r.badge)}</div>
-          </div>
-          <div class="audit-row-actions">
-            ${r.sugSemi ? `<button class="btn primary sm" data-audit-tp="${escapeHtml(r.b.id)}" data-audit-semi="${r.sugSemi}" type="button">改调 ${r.sugSemi > 0 ? `+${r.sugSemi}` : r.sugSemi}st</button>` : ''}
-            <button class="btn sm" data-audit-play-a="${escapeHtml(r.a.id)}" data-audit-play-b="${escapeHtml(r.b.id)}" type="button">▶ 试听衔接</button>
+            <div class="audit-row-title">🎉 太棒了！当前歌单没有任何严重冲突或格式隐患</div>
+            <div class="audit-row-sub">和声路径、BPM 过渡、能量曲线、Hot Cue 与 XDJ-RX3 兼容性都已达到直接上机水准！</div>
           </div>
         </div>
-      `
-      )
+      `;
+      return;
+    }
+
+    const sevLabel = { critical: '严重', warning: '建议优化', tip: '提示' };
+    listEl.innerHTML = issues
+      .map((iss) => {
+        const rowCls = iss.severity === 'critical' ? 'jump' : iss.severity === 'warning' ? 'warn' : '';
+        const fp = iss.fix_params || {};
+        let actionBtns = '';
+        if (iss.fix_action === 'transpose' && fp.track_id && fp.semitones) {
+          actionBtns += `<button class="btn primary sm" data-doc-tp="${escapeHtml(fp.track_id)}" data-doc-semi="${fp.semitones}" type="button">改调 ${fp.semitones > 0 ? `+${fp.semitones}` : fp.semitones}st → ${escapeHtml(fp.target_camelot || '')}</button>`;
+        } else if ((iss.fix_action === 'bpm_double' || iss.fix_action === 'bpm_half') && fp.track_id) {
+          const act = fp.action || (iss.fix_action === 'bpm_double' ? 'double' : 'half');
+          actionBtns += `<button class="btn primary sm" data-doc-bpm="${escapeHtml(fp.track_id)}" data-doc-act="${act}" type="button">修正 BPM ${act === 'double' ? '×2' : '÷2'}</button>`;
+        } else if (iss.fix_action === 'remove_duplicate' && fp.track_id && state.activePlaylistId !== 'all') {
+          actionBtns += `<button class="btn sm" data-doc-dedup="${escapeHtml(fp.track_id)}" type="button">移除重复</button>`;
+        }
+        if (iss.track_a_id && iss.track_b_id && iss.fix_action !== 'remove_duplicate') {
+          actionBtns += `<button class="btn sm" data-doc-play-a="${escapeHtml(iss.track_a_id)}" data-doc-play-b="${escapeHtml(iss.track_b_id)}" type="button">▶ 试听衔接</button>`;
+        }
+        return `
+          <div class="audit-row ${rowCls}">
+            <div class="audit-row-info">
+              <div class="audit-row-title"><span class="sev-pill ${iss.severity}">${sevLabel[iss.severity] || '提示'}</span>${escapeHtml(iss.title_zh)}</div>
+              <div class="audit-row-sub">${escapeHtml(iss.detail_zh)} <span style="color:#99f6e4;">→ ${escapeHtml(iss.fix_hint_zh)}</span></div>
+            </div>
+            ${actionBtns ? `<div class="audit-row-actions">${actionBtns}</div>` : ''}
+          </div>
+        `;
+      })
       .join('');
 
-    listEl.querySelectorAll('[data-audit-tp]').forEach((btn) => {
+    // Wire inline quick-fix buttons
+    listEl.querySelectorAll('[data-doc-tp]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const tid = btn.getAttribute('data-audit-tp');
-        const semi = Number(btn.getAttribute('data-audit-semi') || 0);
-        if (!tid || !semi) return;
-        const origTxt = btn.textContent;
+        const tid = btn.getAttribute('data-doc-tp');
+        const semi = Number(btn.getAttribute('data-doc-semi') || 0);
         btn.disabled = true;
         btn.textContent = '改调中…';
         try {
@@ -454,20 +536,56 @@
             body: JSON.stringify({ semitones: nextSemi, mode: 'preserve_tempo' })
           });
           await refreshState();
-          openHarmonyAuditModal();
-          showToast(`🎹 已将「${curTr?.title || ''}」改调 ${semi > 0 ? `+${semi}` : semi} 半音以匹配上首调性！`, 3400);
+          await openHarmonyAuditModal();
+          showToast(`🎹 已完成单曲改调并刷新歌单评分！`);
         } catch (err) {
           btn.disabled = false;
-          btn.textContent = origTxt;
           showToast(`改调失败：${err.message}`);
         }
       });
     });
 
-    listEl.querySelectorAll('[data-audit-play-a]').forEach((btn) => {
+    listEl.querySelectorAll('[data-doc-bpm]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const trA = state.tracks.find((x) => x.id === btn.getAttribute('data-audit-play-a'));
-        const trB = state.tracks.find((x) => x.id === btn.getAttribute('data-audit-play-b'));
+        const tid = btn.getAttribute('data-doc-bpm');
+        const action = btn.getAttribute('data-doc-act');
+        btn.disabled = true;
+        btn.textContent = '修正中…';
+        try {
+          await api(`/api/tracks/${encodeURIComponent(tid)}/grid-align`, {
+            method: 'POST',
+            body: JSON.stringify({ action, update_cues: true })
+          });
+          await refreshState();
+          await openHarmonyAuditModal();
+          showToast(`✅ 已修正异常倍速 BPM 并同步刷新诊断！`);
+        } catch (err) {
+          btn.disabled = false;
+          showToast(`修正失败：${err.message}`);
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-doc-dedup]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tid = btn.getAttribute('data-doc-dedup');
+        btn.disabled = true;
+        try {
+          await api(`/api/playlists/${encodeURIComponent(state.activePlaylistId)}/tracks/${encodeURIComponent(tid)}`, { method: 'DELETE' });
+          await refreshState();
+          await openHarmonyAuditModal();
+          showToast('🧹 已清理重复曲目！');
+        } catch (err) {
+          btn.disabled = false;
+          showToast(`清理失败：${err.message}`);
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-doc-play-a]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const trA = state.tracks.find((x) => x.id === btn.getAttribute('data-doc-play-a'));
+        const trB = state.tracks.find((x) => x.id === btn.getAttribute('data-doc-play-b'));
         if (!trA || !trB) return;
         modal.classList.remove('visible');
         state.selectedTechnique = 'auto';
@@ -478,8 +596,6 @@
         }
       });
     });
-
-    modal.classList.add('visible');
   }
 
   async function exportPrintableCueSheet() {
@@ -1520,7 +1636,44 @@
     }
   });
 
-  document.getElementById('btn-harmony-audit')?.addEventListener('click', openHarmonyAuditModal);
+  document.getElementById('btn-harmony-audit')?.addEventListener('click', () => openHarmonyAuditModal());
+  document.getElementById('doctor-curve-select')?.addEventListener('change', (e) => {
+    openHarmonyAuditModal(e.target.value);
+  });
+  document.getElementById('btn-doctor-apply-all')?.addEventListener('click', async () => {
+    if (state.activePlaylistId === 'all') {
+      showToast('请先在左侧选择一个具体歌单再执行一键完善');
+      return;
+    }
+    const btn = document.getElementById('btn-doctor-apply-all');
+    const orig = btn?.textContent || '';
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在优化整张歌单并写入 Hot Cue…'; }
+    try {
+      const res = await api('/api/setlist/optimize', {
+        method: 'POST',
+        body: JSON.stringify({
+          playlist_id: state.activePlaylistId,
+          curve: document.getElementById('doctor-curve-select')?.value || 'auto',
+          reorder: Boolean(document.getElementById('doc-opt-reorder')?.checked ?? true),
+          write_all_cues: Boolean(document.getElementById('doc-opt-cues')?.checked ?? true),
+          fix_octave_bpm: Boolean(document.getElementById('doc-opt-octave')?.checked ?? true),
+          remove_duplicates: Boolean(document.getElementById('doc-opt-dedup')?.checked ?? true)
+        })
+      });
+      await refreshState();
+      await openHarmonyAuditModal(res.chosen_curve || 'auto');
+      const acts = (res.actions_taken || []).join(' · ') || '已更新';
+      showToast(`🎉 歌单完善完成（${res.before_score} → ${res.after_score} 分）：${acts}`, 4800);
+    } catch (err) {
+      showToast(`一键完善失败：${err.message}`);
+    } finally {
+      if (btn) { btn.disabled = false; if (orig) btn.textContent = orig; }
+    }
+  });
+  document.getElementById('btn-doctor-enrich-covers')?.addEventListener('click', async () => {
+    document.getElementById('modal-harmony-audit')?.classList.remove('visible');
+    document.getElementById('btn-enrich-all')?.click();
+  });
   document.getElementById('btn-export-cuesheet')?.addEventListener('click', exportPrintableCueSheet);
   document.getElementById('btn-shortcuts-help')?.addEventListener('click', () => {
     showToast('⌨ 快捷键：Space 播停A · Shift+Space 播停B · 1–4 A Cue · 7–0 B Cue · B 瞬切低音 · ←/→ 横推 · C 居中 · M 预听衔接', 5200);
@@ -1819,7 +1972,7 @@
     const targetPl = state.activePlaylistId === 'all' ? 'default' : state.activePlaylistId;
 
     for (const f of files) {
-      if (/\.(json|csv|txt|m3u|m3u8)$/i.test(f.name)) {
+      if (/\.(xml|json|csv|txt|m3u|m3u8)$/i.test(f.name)) {
         try {
           const text = await f.text();
           const res = await api('/api/import/text-or-csv', {

@@ -12,8 +12,8 @@
 | 平台 / Platform | 入口 / Download | 核心能力 / Capabilities |
 | :--- | :--- | :--- |
 | **🌐 在线网页版 (Web Edition)** | **[立即在线打开 Live Demo →](https://lililili2587.github.io/dj-usb-studio/)** | 零安装纯浏览器离线运行 · 内置 5 首多风格 Demo（House / EDM / Techno / Darkwave / DnB）· 支持拖入本地音频离线分析 · 7 大风格 26 种真实 DJ 换歌技法 + 上下双轨对拍尺 + 整场 Set 弧线图 · 导出 `rekordbox.xml` 与演出备忘单 |
-| **🍎 macOS 原生桌面版** | **[下载 DJ-USB-Studio-v1.1.0-macOS.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 原生 Swift Cocoa + WebKit 桌面应用（独立 Dock 图标、⌘Q 联动退出）· 全曲 Python DSP（68–198 BPM 防倍速误差 / Bar 1.1 / Drop / Phrase）· 免费自动补全 WAV 封面与专辑 · 整曲无损改调（±6st）· 原生写入 XDJ-RX3 U 盘（`export.pdb` + `.DAT/.EXT/.2EX`） |
-| **🪟 Windows 10/11 桌面版** | **[下载 DJ-USB-Studio-v1.1.0-Windows.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 一键静默单入口桌面端（无黑框）· 全套全曲 DSP、26 种真实 DJ 混音演示、和声体检、整曲改调与 XDJ-RX3 U 盘原生导出 |
+| **🍎 macOS 原生桌面版** | **[下载 DJ-USB-Studio-v1.2.0-macOS.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 原生 Swift Cocoa + WebKit 桌面应用（独立 Dock 图标、⌘Q 联动退出）· **歌单深度诊断与一键完善（Setlist Doctor）** · 支持导入 Rekordbox XML / M3U8 / 本地文件夹 · 全曲 Python DSP + Retina 120fps 波形 · 整曲无损改调 · 原生写入 XDJ-RX3 U 盘 |
+| **🪟 Windows 10/11 桌面版** | **[下载 DJ-USB-Studio-v1.2.0-Windows.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 一键静默单入口桌面端（无黑框）· 全套 Setlist Doctor 歌单诊断完善、26 种真实 DJ 混音演示、整曲改调与 XDJ-RX3 U 盘原生导出 |
 
 ---
 
@@ -35,11 +35,12 @@
 - **Dubstep / Trap / Bass (4)**：4小节 Echo Out 硬切 Drop · Breakdown 变速过桥 · 重低音换头术 · 低通沉水硬切 (`LPF Cut`)
 - **Darkwave / Coldwave / Synth (4)**：8小节人声避让中频雕刻 · 冷峻合成器回声雾化（跨速万能） · 复古鼓机 Bassline 换轨 · 4小节短尾奏干脆切入
 
-### 3. 全场 Set 规划、和声体检与 XDJ-RX3 原生写盘
+### 3. 歌单深度诊断与一键完善（Setlist Doctor）+ XDJ-RX3 原生写盘
+- **导入已有 DJ 歌单即可全面体检**：直接拖入本地音乐文件夹、**`rekordbox.xml`**（自动识别原歌单顺序与本地路径）或 **`.m3u/.m3u8`**，点击 **「歌单诊断 & 完善」** 自动从 **和声流畅 / 速度平顺 / 能量弧线 / 混音锚点 / RX3 硬件安全** 5 个维度给出 0–100 综合评分（S–D 级）。
+- **精准揪出问题 + 过桥曲配方 + 一键完善**：自动定位调性碰撞（给出最小半音改调）、BPM 断崖跳变（生成精确到目标 BPM 与 Camelot 调性的过桥曲补歌建议）、疑似半速/倍速误判、能量轰炸疲劳、重复曲目与高危 `E-8305` 格式；支持预览「优化前 → 优化后」分数变化，**一键完成倍速修正 + 去重 + 最优曲线重排 + 批量写入全单 Mix Out (Cue D) / Mix In (Cue A)**！
 - **整场 Set 弧线图（Set Arc Telemetry）**：实时可视化整张歌单总时长、BPM 曲线、能量柱与每处衔接状态（🟢 和谐 / 🟡 调性跨度 / 🔴 大跨速），点击任意衔接段直接跳转试听。
-- **4 套演出曲线智能排歌 + 一键和声体检**：提供「暖场渐升 / 炸场双峰 / 暗潮调性流 / 平顺 BPM 流」4 种排歌模板；和声体检弹窗列出所有调性冲突与大跨速跳变，并给出最小半音一键改调修复按钮。
 - **上机演出备忘单导出（Setlist Cue Sheet）**：一键生成深色高对比度打印/手机通用 HTML 演出单（含顺序、BPM、Camelot、推荐技法、A Out / B In 小节时间与 XDJ-RX3 实操提示）。
-- **抗倍速 BPM 识别 + 节拍器网格校对**：BPM 侦测覆盖 `68–198 BPM`（解决 180 BPM 被折半成 90 BPM 的常见痛点），卡片右上角提供一键 `÷2 / ×2` 修正；网格编辑器内置 Web Audio 节拍器（咚-哒-哒-哒）与 4x 局部放大滚动波形。
+- **Retina 120 列/秒高清波形 + 节拍器网格校对**：2x Retina 高清三频波形（1200 列总览 + 120 cols/sec 局部放大），BPM 侦测覆盖 `68–198 BPM` 并支持卡片一键 `÷2 / ×2`；网格编辑器内置 Web Audio 节拍器（咚-哒-哒-哒）与 4x 局部放大滚动波形。
 - **无封面 WAV 自动配图 + 整曲无损改调 + 原生写盘**：免费自动匹配 600px 高清封面与专辑信息；支持 ±6 半音无损改调；原生写入 `/PIONEER/rekordbox/export.pdb` + `ANLZ0000.DAT/.EXT/.2EX`（防 `E-8305` 自动转码 + 二进制回读自检）。
 
 ---
@@ -47,14 +48,14 @@
 ## 安装与运行 · Installation
 
 ### macOS（Apple Silicon / Intel）
-1. 下载最新的 `DJ-USB-Studio-v1.1.0-macOS.zip` 并解压到任意长期保留目录（如 `~/DJ-USB-Studio`）。
+1. 下载最新的 `DJ-USB-Studio-v1.2.0-macOS.zip` 并解压到任意长期保留目录（如 `~/DJ-USB-Studio`）。
 2. 双击运行 **`Install-macOS.command`**（首次若提示未验证开发者，右键 → 打开）：
    - 自动创建独立 `.venv` 并安装 Python 依赖；
    - 自动将原生 `DJ USB Studio.app` 安装到 `/Applications` 并启动。
 3. 需本机已安装 Python 3.10+ 与 `ffmpeg`（推荐 `brew install ffmpeg`）。
 
 ### Windows 10 / 11
-1. 下载最新的 `DJ-USB-Studio-v1.1.0-Windows.zip` 并解压到任意目录。
+1. 下载最新的 `DJ-USB-Studio-v1.2.0-Windows.zip` 并解压到任意目录。
 2. 双击运行 **`Install-Windows.bat`**：
    - 自动创建 `.venv`、安装依赖并在桌面生成无黑框单入口快捷方式 **DJ USB Studio**。
 3. 需本机已安装 Python 3.10+ 与 `ffmpeg`（推荐 `winget install Gyan.FFmpeg`）。

@@ -898,6 +898,245 @@
   }
 
   // =========================================================================
+  // 3.5 Browser Port of Setlist Doctor (5-Dimension Diagnosis & Optimizer)
+  // =========================================================================
+  function normTrackKeyWeb(title, artist) {
+    return `${artist || ''} ${title || ''}`.toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^\w\u4e00-\u9fff]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function camelotCompatWeb(ca, cb) {
+    const a = parseCamelot(ca), b = parseCamelot(cb);
+    if (!a || !b) return true;
+    const cw = (b.num - a.num + 12) % 12;
+    const dist = Math.min(cw, (a.num - b.num + 12) % 12);
+    return (a.letter === b.letter && (dist <= 1 || cw === 2)) || (a.letter !== b.letter && dist === 0);
+  }
+
+  function shiftCamelotWeb(code, semi) {
+    const p = parseCamelot(code);
+    if (!p) return '';
+    return `${((((p.num - 1 + semi * 7) % 12) + 12) % 12) + 1}${p.letter}`;
+  }
+
+  function seqTracksWeb(tracks, curve = 'warmup') {
+    if (tracks.length <= 2) return [...tracks];
+    const pool = [...tracks];
+    const n = pool.length;
+    if (curve === 'bpm_smooth') pool.sort((a, b) => (a.bpm || 124) - (b.bpm || 124));
+    else if (curve === 'harmonic_dark') pool.sort((a, b) => (a.energy || 3) - (b.energy || 3) || String(a.camelot || '99').localeCompare(String(b.camelot || '99')));
+    else pool.sort((a, b) => (a.energy || 3) - (b.energy || 3) || (a.bpm || 120) - (b.bpm || 120));
+    const ordered = [pool.shift()];
+    while (pool.length) {
+      const prev = ordered[ordered.length - 1];
+      const pos = ordered.length / Math.max(1, n - 1);
+      let targetE = curve === 'warmup' ? (1.6 + pos * 3.2)
+        : curve === 'peak_wave' ? (pos < 0.35 ? 2 + (pos / 0.35) * 2.8 : pos < 0.58 ? 4.8 - ((pos - 0.35) / 0.23) * 2 : pos < 0.84 ? 2.8 + ((pos - 0.58) / 0.26) * 2.2 : 5 - ((pos - 0.84) / 0.16) * 1.8)
+        : curve === 'harmonic_dark' ? (2.6 + Math.sin(pos * Math.PI) * 1.6)
+        : (prev.energy || 3);
+      let bestI = 0, bestS = -1e9;
+      const pa = parseCamelot(prev.camelot);
+      const hw = curve === 'harmonic_dark' ? 1.55 : 1.0;
+      for (let i = 0; i < pool.length; i++) {
+        const c = pool[i];
+        let s = 0;
+        const pb = parseCamelot(c.camelot);
+        if (pa && pb) {
+          const cw = (pb.num - pa.num + 12) % 12;
+          const d = Math.min(cw, (pa.num - pb.num + 12) % 12);
+          if (d === 0 && pa.letter === pb.letter) s += 44 * hw;
+          else if (d === 0) s += 40 * hw;
+          else if (d === 1 && pa.letter === pb.letter) s += 36 * hw;
+          else if (cw === 2 && pa.letter === pb.letter) s += 22 * hw;
+          else s -= d * 6.5 * hw;
+        }
+        if (prev.bpm && c.bpm) {
+          const bs = evaluateBpmSync(prev.bpm, c.bpm);
+          if (curve === 'harmonic_dark') s += bs.can_beatmatch ? Math.max(-10, 22 - Math.abs(bs.pct_diff) * 2.1) : -26;
+          else if (curve === 'bpm_smooth') {
+            const pct = Math.abs(c.bpm - prev.bpm) / Math.max(45, prev.bpm) * 100;
+            s += pct <= 4 ? (36 - pct * 5) : (-16 - pct * 3.5);
+          } else s += Math.max(-30, 26 - Math.abs(c.bpm - prev.bpm) * 2.2);
+        }
+        if (prev.edm_style && prev.edm_style === c.edm_style) s += 6;
+        s += (curve === 'peak_wave' ? 16 : 10) - Math.abs((c.energy || 3) - targetE) * (curve === 'peak_wave' ? 7 : 4);
+        if (s > bestS) { bestS = s; bestI = i; }
+      }
+      ordered.push(pool.splice(bestI, 1)[0]);
+    }
+    return ordered;
+  }
+
+  function scoreSetlistWeb(tracks) {
+    const playable = tracks.filter((t) => Boolean(t.file_path));
+    if (playable.length === 0) return { overall: 0, grade: 'D', subscores: { harmony: 0, bpm_flow: 0, energy_arc: 0, transition_readiness: 0, hardware_safety: 0 }, clashes: 0, cliffs: 0 };
+    if (playable.length === 1) return { overall: 82, grade: 'A', subscores: { harmony: 80, bpm_flow: 80, energy_arc: 80, transition_readiness: 85, hardware_safety: 90 }, clashes: 0, cliffs: 0 };
+    const nPairs = playable.length - 1;
+    let clashes = 0, cliffs = 0, rough = 0;
+    for (let i = 0; i < nPairs; i++) {
+      const a = playable[i], b = playable[i + 1];
+      if (a.camelot && b.camelot && !camelotCompatWeb(a.camelot, b.camelot)) clashes++;
+      const bs = evaluateBpmSync(a.bpm, b.bpm);
+      if (!bs.can_beatmatch) cliffs++;
+      else if (Math.abs(bs.pct_diff) > 6) rough++;
+    }
+    const harmony = Math.max(0, Math.min(100, Math.round(100 - (clashes / nPairs) * 88)));
+    const bpm_flow = Math.max(0, Math.min(100, Math.round(100 - ((cliffs + rough * 0.35) / nPairs) * 92)));
+    const energies = playable.map((t) => Number(t.energy || 3));
+    let energy_arc = 92;
+    if (playable.length >= 5 && energies[0] >= 5) energy_arc -= 14;
+    let streak = 0, maxS = 0, jumps = 0;
+    energies.forEach((e, i) => {
+      streak = e >= 5 ? streak + 1 : 0;
+      if (streak > maxS) maxS = streak;
+      if (i > 0 && Math.abs(e - energies[i - 1]) >= 3) jumps++;
+    });
+    if (maxS >= 4) energy_arc -= Math.min(24, (maxS - 3) * 10);
+    if (jumps > 0) energy_arc -= Math.min(25, jumps * 10);
+    energy_arc = Math.max(25, Math.min(100, energy_arc));
+    const cueR = playable.filter((t) => (t.cues || []).length >= 2).length / playable.length;
+    const transition_readiness = Math.max(20, Math.min(100, Math.round(50 * cueR + 50)));
+    const missArt = playable.filter((t) => !t.artwork_file && !t.id.startsWith('demo-')).length;
+    const hardware_safety = Math.max(20, Math.min(100, Math.round(100 - (missArt / playable.length) * 20)));
+    const overall = Math.round(0.30 * harmony + 0.25 * bpm_flow + 0.15 * energy_arc + 0.15 * transition_readiness + 0.15 * hardware_safety);
+    const grade = overall >= 92 ? 'S' : overall >= 82 ? 'A' : overall >= 70 ? 'B' : overall >= 56 ? 'C' : 'D';
+    return { overall, grade, subscores: { harmony, bpm_flow, energy_arc, transition_readiness, hardware_safety }, clashes, cliffs };
+  }
+
+  function diagnoseSetlistWeb(tracks, curve = 'auto') {
+    const playable = tracks.filter((t) => Boolean(t.file_path));
+    const core = scoreSetlistWeb(tracks);
+    const issues = [];
+    const bridge_suggestions = [];
+    const duplicate_ids = [];
+    const seen = new Map();
+    tracks.forEach((t, idx) => {
+      const nk = normTrackKeyWeb(t.title, t.artist);
+      if (!nk) return;
+      if (seen.has(nk)) {
+        duplicate_ids.push(t.id);
+        issues.push({
+          id: `dup-${t.id}`, category: 'hygiene', severity: 'warning',
+          title_zh: `重复曲目：#${idx + 1} 与 #${seen.get(nk) + 1} 相同`,
+          detail_zh: `「${t.artist} - ${t.title}」在歌单中重复出现。`,
+          fix_hint_zh: '可一键移除重复项',
+          track_a_id: tracks[seen.get(nk)].id, track_b_id: t.id,
+          fix_action: 'remove_duplicate', fix_params: { track_id: t.id }
+        });
+      } else seen.set(nk, idx);
+    });
+
+    // Octave suspects
+    const bpms = playable.map((t) => Number(t.bpm || 0)).filter((x) => x >= 45).sort((a, b) => a - b);
+    const med = bpms.length ? bpms[Math.floor(bpms.length / 2)] : 128;
+    const octave_suspects = [];
+    if (bpms.length >= 3) {
+      playable.forEach((t, idx) => {
+        const b = Number(t.bpm || 0);
+        if (b <= 102 && b * 2 <= 198 && Math.abs(b * 2 - med) / med <= 0.14 && Math.abs(b - med) / med >= 0.30) {
+          octave_suspects.push({ track_id: t.id, action: 'double', suggested_bpm: Number((b * 2).toFixed(1)) });
+          issues.push({
+            id: `oct-${t.id}`, category: 'bpm', severity: 'warning',
+            title_zh: `疑似半速误判：#${idx + 1} ${t.title}`,
+            detail_zh: `识别为 ${b.toFixed(1)} BPM，与整场中位速度 ${med.toFixed(1)} BPM 相差一倍，建议修正为 ${(b * 2).toFixed(1)} BPM。`,
+            fix_hint_zh: '点击一键 ×2 修正', track_a_id: t.id,
+            fix_action: 'bpm_double', fix_params: { track_id: t.id, action: 'double' }
+          });
+        } else if (b >= 158 && b * 0.5 >= 75 && Math.abs(b * 0.5 - med) / med <= 0.14 && Math.abs(b - med) / med >= 0.30) {
+          octave_suspects.push({ track_id: t.id, action: 'half', suggested_bpm: Number((b * 0.5).toFixed(1)) });
+          issues.push({
+            id: `oct-${t.id}`, category: 'bpm', severity: 'warning',
+            title_zh: `疑似倍速误判：#${idx + 1} ${t.title}`,
+            detail_zh: `识别为 ${b.toFixed(1)} BPM，建议修正为 ${(b * 0.5).toFixed(1)} BPM。`,
+            fix_hint_zh: '点击一键 ÷2 修正', track_a_id: t.id,
+            fix_action: 'bpm_half', fix_params: { track_id: t.id, action: 'half' }
+          });
+        }
+      });
+    }
+
+    for (let i = 0; i < playable.length - 1; i++) {
+      const a = playable[i], b = playable[i + 1];
+      const bs = evaluateBpmSync(a.bpm, b.bpm);
+      const keyOk = camelotCompatWeb(a.camelot, b.camelot);
+      if (!bs.can_beatmatch) {
+        const lo = Math.round(Math.min(a.bpm, b.bpm) + Math.abs(b.bpm - a.bpm) * 0.35);
+        const hi = Math.round(Math.min(a.bpm, b.bpm) + Math.abs(b.bpm - a.bpm) * 0.65);
+        const keys = [...new Set([a.camelot, b.camelot].filter(Boolean))].join('/') || '相近调性';
+        issues.push({
+          id: `cliff-${a.id}-${b.id}`, category: 'bpm', severity: 'critical',
+          title_zh: `BPM 断崖跳变：#${i + 1} → #${i + 2}（${Number(a.bpm).toFixed(1)} → ${Number(b.bpm).toFixed(1)} BPM）`,
+          detail_zh: `「${a.title}」到「${b.title}」速度差 ${bs.pct_diff >= 0 ? '+' : ''}${bs.pct_diff}%（超出 ±10% 锁拍区间）。`,
+          fix_hint_zh: `建议一键重排，或在中间补 1 首 ${lo}–${hi} BPM 过桥曲，或用 Echo Out 过桥。`,
+          track_a_id: a.id, track_b_id: b.id, fix_action: 'audition', fix_params: { track_a_id: a.id, track_b_id: b.id }
+        });
+        bridge_suggestions.push({
+          recipe_zh: `在 #${i + 1}「${a.title}」与 #${i + 2}「${b.title}」之间，建议插入 1 首 ${lo}–${hi} BPM · ${keys} 的过桥曲。`
+        });
+      } else if (!keyOk) {
+        let semi = 0, tgt = '';
+        for (const d of [1, -1, 2, -2, 3, -3]) {
+          const sh = shiftCamelotWeb(b.camelot, d);
+          if (sh && camelotCompatWeb(a.camelot, sh)) { semi = d; tgt = sh; break; }
+        }
+        issues.push({
+          id: `clash-${a.id}-${b.id}`, category: 'harmony', severity: 'warning',
+          title_zh: `调性碰撞：#${i + 1} (${a.camelot}) → #${i + 2} (${b.camelot})`,
+          detail_zh: `「${a.title}」接「${b.title}」Camelot 跨度较大，旋律叠轨易撞调。`,
+          fix_hint_zh: semi ? `桌面版支持一键改调 ${semi > 0 ? `+${semi}` : semi}st → ${tgt}，或在此一键重排避开冲突` : '建议重排或用 Echo Out 过渡',
+          track_a_id: a.id, track_b_id: b.id, fix_action: 'audition', fix_params: { track_a_id: a.id, track_b_id: b.id }
+        });
+      }
+    }
+
+    const dupSet = new Set(duplicate_ids);
+    const octMap = new Map(octave_suspects.map((x) => [x.track_id, x.suggested_bpm]));
+    const simBase = playable.filter((t) => !dupSet.has(t.id)).map((t) => ({
+      ...t,
+      bpm: octMap.has(t.id) ? octMap.get(t.id) : t.bpm,
+      cues: (t.cues || []).length >= 2 ? t.cues : [{ hot_cue: 1, time_ms: 0 }, { hot_cue: 4, time_ms: 60000 }]
+    }));
+    const cands = curve === 'auto' ? ['warmup', 'peak_wave', 'harmonic_dark', 'bpm_smooth'] : [curve];
+    let bestCurve = cands[0], bestOrd = seqTracksWeb(simBase, bestCurve), bestAfter = scoreSetlistWeb(bestOrd);
+    for (const cv of cands) {
+      const ord = seqTracksWeb(simBase, cv);
+      const sc = scoreSetlistWeb(ord);
+      if (sc.overall > bestAfter.overall) { bestCurve = cv; bestOrd = ord; bestAfter = sc; }
+    }
+    const style_distribution = {};
+    playable.forEach((t) => { const s = t.edm_style || 'house'; style_distribution[s] = (style_distribution[s] || 0) + 1; });
+    const totalMin = Number((playable.reduce((a, t) => a + (Number(t.duration) || 0), 0) / 60).toFixed(1));
+    return {
+      ok: true,
+      track_count: tracks.length,
+      playable_count: playable.length,
+      total_duration_min: totalMin,
+      style_distribution,
+      overall_score: core.overall,
+      grade: core.grade,
+      subscores: core.subscores,
+      issues,
+      bridge_suggestions,
+      preview: {
+        recommended_curve: bestCurve,
+        before_score: core.overall,
+        after_score: Math.max(core.overall, bestAfter.overall),
+        score_delta: Math.max(0, bestAfter.overall - core.overall),
+        clashes_before: core.clashes,
+        clashes_after: bestAfter.clashes,
+        cliffs_before: core.cliffs,
+        cliffs_after: bestAfter.cliffs,
+        octave_fix_count: octave_suspects.length,
+        duplicate_count: duplicate_ids.length,
+        missing_cue_count: playable.filter((t) => (t.cues || []).length < 2).length,
+        missing_artwork_count: playable.filter((t) => !t.artwork_file && !t.id.startsWith('demo-')).length,
+        optimized_track_ids: bestOrd.map((t) => t.id)
+      },
+      octave_suspects,
+      duplicate_ids
+    };
+  }
+
+  // =========================================================================
   // 4. In-Browser Library Store + Rekordbox XML Export + fetch('/api/*') Shim
   // =========================================================================
   const audioBlobMap = new Map();
@@ -1148,6 +1387,65 @@
       tr.bpm = nextBpm;
       tr.edm_style = nextBpm >= 158 ? 'dnb' : nextBpm >= 139 || nextBpm < 105 ? 'bass_trap' : nextBpm >= 131 ? 'techno' : 'house';
       return jsonResp({ ok: true, track: tr });
+    }
+
+    if (path === '/api/setlist/diagnose' && method === 'POST') {
+      const list = getTracksForPlaylist(body.playlist_id || 'default');
+      return jsonResp(diagnoseSetlistWeb(list, body.curve || 'auto'));
+    }
+
+    if (path === '/api/setlist/optimize' && method === 'POST') {
+      const plId = body.playlist_id || 'default';
+      const curve = body.curve || 'auto';
+      const before = diagnoseSetlistWeb(getTracksForPlaylist(plId), curve);
+      const actions = [];
+
+      if (body.fix_octave_bpm !== false && before.octave_suspects?.length) {
+        for (const sus of before.octave_suspects) {
+          const tr = store.tracks.find((x) => x.id === sus.track_id);
+          if (tr) tr.bpm = sus.suggested_bpm;
+        }
+        actions.push(`修正 ${before.octave_suspects.length} 首倍速/半速 BPM`);
+      }
+      if (body.remove_duplicates !== false && plId !== 'all' && before.duplicate_ids?.length) {
+        const dupSet = new Set(before.duplicate_ids);
+        store.playlistOrder[plId] = (store.playlistOrder[plId] || []).filter((id) => !dupSet.has(id));
+        actions.push(`清理 ${before.duplicate_ids.length} 首重复曲目`);
+      }
+      const mid = diagnoseSetlistWeb(getTracksForPlaylist(plId), curve);
+      const chosenCurve = mid.preview.recommended_curve;
+      if (body.reorder !== false && plId !== 'all' && mid.preview.optimized_track_ids?.length) {
+        store.playlistOrder[plId] = [...mid.preview.optimized_track_ids];
+        actions.push(`按「${chosenCurve}」曲线优化排歌顺序`);
+      }
+      if (body.write_all_cues !== false) {
+        const ordered = getTracksForPlaylist(plId).filter((t) => Boolean(t.file_path));
+        let cnt = 0;
+        for (let i = 0; i < ordered.length - 1; i++) {
+          const plan = buildMixPlanWeb(ordered[i], ordered[i + 1], 'auto', 'auto');
+          const outC = plan.suggested_cues?.track_a_out;
+          const inC = plan.suggested_cues?.track_b_in;
+          if (outC) {
+            ordered[i].cues = (ordered[i].cues || []).filter((c) => c.hot_cue !== outC.hot_cue);
+            ordered[i].cues.push(outC);
+          }
+          if (inC) {
+            ordered[i + 1].cues = (ordered[i + 1].cues || []).filter((c) => c.hot_cue !== inC.hot_cue);
+            ordered[i + 1].cues.push(inC);
+          }
+          cnt++;
+        }
+        if (cnt) actions.push(`自动写入 ${cnt} 处衔接的 Mix Out / Mix In Hot Cue`);
+      }
+      const after = diagnoseSetlistWeb(getTracksForPlaylist(plId), chosenCurve);
+      return jsonResp({
+        ok: true,
+        chosen_curve: chosenCurve,
+        actions_taken: actions,
+        before_score: before.overall_score,
+        after_score: after.overall_score,
+        report: after
+      });
     }
 
     if (path === '/api/tracks/' || path.endsWith('/transpose')) {
