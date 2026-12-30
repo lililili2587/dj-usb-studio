@@ -2100,6 +2100,280 @@ input, textarea, select {
 }
 .drop-icon { color: var(--pioneer-orange); }
 
+/* =========================================================
+   8. Phase Scope, Set Arc Strip, Grid Zoom & Harmony Audit
+   ========================================================= */
+.phase-scope-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: #08090c;
+  border: 1px solid var(--border);
+}
+
+.phase-scope-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.phase-lock-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.phase-lock-pill.locked {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+}
+
+.phase-scope-hint {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.phase-scope-hint code {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0 4px;
+  border-radius: 3px;
+  color: var(--text-2);
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.phase-scope-canvas {
+  width: 100%;
+  height: 72px;
+  border-radius: 5px;
+  background: #050608;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  display: block;
+}
+
+.smart-seq-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  background: #08090c;
+  border: 1px solid var(--border);
+  padding: 2px;
+  gap: 2px;
+}
+
+.smart-preset-select {
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 6px;
+  outline: none;
+  cursor: pointer;
+}
+
+.smart-preset-select option {
+  background: #14171d;
+  color: var(--text);
+}
+
+.smart-seq-group .smart-btn {
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+}
+
+/* Full-Set Arc Telemetry Strip */
+.set-arc-strip {
+  margin-bottom: 10px;
+  padding: 8px 12px 9px;
+  border-radius: 9px;
+  background: #0c0e12;
+  border: 1px solid var(--border);
+  box-shadow: var(--highlight);
+}
+
+.set-arc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+}
+
+.set-arc-meta {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.set-arc-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10.5px;
+  color: var(--text-2);
+  flex-wrap: wrap;
+}
+
+.arc-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.arc-dot.ok { background: var(--deck-b); }
+.arc-dot.warn { background: var(--amber); }
+.arc-dot.jump { background: var(--rose); }
+
+.set-arc-svg-wrap {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.set-arc-svg-wrap svg {
+  display: block;
+  width: 100%;
+  min-width: 520px;
+  height: 76px;
+}
+
+/* Beatgrid 4x Zoom & Metronome */
+.grid-zoom-box {
+  margin-top: 6px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: #08090c;
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.grid-zoom-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.metro-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: rgba(249, 115, 22, 0.1);
+  border: 1px solid rgba(249, 115, 22, 0.34);
+  color: #fdba74;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.grid-zoom-canvas {
+  width: 100%;
+  height: 48px;
+  border-radius: 5px;
+  background: #050608;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  display: block;
+}
+
+/* Harmony & Transition Audit Modal */
+.audit-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #0b0d11;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.audit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--panel-elev);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+}
+
+.audit-row.warn {
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.07);
+}
+
+.audit-row.jump {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.08);
+}
+
+.audit-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.audit-row-title {
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audit-row-sub {
+  font-size: 11px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 /* Toast */
 .toast {
   position: fixed;

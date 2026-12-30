@@ -47,6 +47,7 @@
         <span data-i18n="exportUsb">导出 XDJ-RX3 U 盘</span>
       </button>
 
+      <button class="tb-btn icon-only" id="btn-shortcuts-help" type="button" title="键盘打碟快捷键：Space(播停A) · Shift+Space(播停B) · 1-4(A Cue) · 7-0(B Cue) · B(瞬切低音Bass Swap) · ←/→(横推) · C(横推居中) · M(预听衔接)">⌨</button>
       <button class="tb-btn icon-only" id="btn-lang" type="button" title="切换中英文">EN</button>
       <button class="tb-btn icon-only danger" id="btn-quit" type="button" title="关闭后台服务并退出软件">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
@@ -128,9 +129,9 @@
     <div class="mixer-center">
       <div class="mixer-center-head">
         <span class="mixer-center-title">MIXER</span>
-        <button class="chip-btn tech-toggle-btn" id="btn-open-coach-library" type="button" title="展开 6 大风格 22 种真实 DJ 换歌技巧挑选台">
+        <button class="chip-btn tech-toggle-btn" id="btn-open-coach-library" type="button" title="展开 7 大风格 26 种真实 DJ 换歌技巧挑选台">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-          <span>22种技法</span>
+          <span>26种技法</span>
         </button>
       </div>
 
@@ -257,6 +258,15 @@
       </div>
     </div>
 
+    <!-- Pioneer XDJ-RX3 Style Stacked Dual-Track Phase Meter (Scrolling Beatgrid Alignment) -->
+    <div class="phase-scope-wrap" id="phase-scope-wrap">
+      <div class="phase-scope-head">
+        <span class="phase-lock-pill" id="phase-lock-pill">PHASE METER · 上下双轨对拍</span>
+        <span class="phase-scope-hint">快捷键：<code>Space</code> 播停A · <code>Shift+Space</code> 播停B · <code>B</code> 瞬切低音 · <code>1–4 / 7–0</code> Hot Cue</span>
+      </div>
+      <canvas class="phase-scope-canvas" id="phase-scope-canvas" width="960" height="72"></canvas>
+    </div>
+
     <div class="coach-picker-block">
       <div class="coach-style-tabs" id="coach-style-tabs"></div>
       <div class="coach-tech-cards" id="coach-tech-cards"></div>
@@ -320,9 +330,25 @@
             <span data-i18n="enrichCovers">补全封面</span>
           </button>
 
-          <button class="btn sm smart-btn" id="btn-smart-sequence" type="button" title="按 Camelot 调性 + BPM + 能量曲线智能重排并保存歌单顺序">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-            <span data-i18n="smartOrder">智能排歌</span>
+          <button class="btn sm" id="btn-harmony-audit" type="button" title="扫描整张歌单的调性冲突与大跨速跳变，一键生成改调修复方案">
+            <span>和声体检</span>
+          </button>
+
+          <div class="smart-seq-group">
+            <select class="smart-preset-select" id="smart-preset-select" title="选择智能排歌演出能量曲线模板">
+              <option value="warmup">暖场渐升</option>
+              <option value="peak_wave">炸场双峰</option>
+              <option value="harmonic_dark">暗潮调性流</option>
+              <option value="bpm_smooth">平顺BPM流</option>
+            </select>
+            <button class="btn sm smart-btn" id="btn-smart-sequence" type="button" title="按选定演出曲线智能重排并保存歌单顺序">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              <span data-i18n="smartOrder">智能排歌</span>
+            </button>
+          </div>
+
+          <button class="btn sm" id="btn-export-cuesheet" type="button" title="导出适合打印或手机查看的上机演出备忘单 (Setlist Cue Sheet)">
+            <span>演出单</span>
           </button>
 
           <div class="segmented" id="col-switcher" title="切换 1 列条状 / 2 列双卡 / 3 列紧凑排歌视图">
@@ -334,6 +360,20 @@
       </div>
 
       <div class="track-scroll-area">
+        <!-- Full-Set Arc Telemetry Strip (BPM curve + Energy bars + Harmonic/BPM transition nodes) -->
+        <div class="set-arc-strip" id="set-arc-strip" style="display:none;">
+          <div class="set-arc-head">
+            <div class="set-arc-meta" id="set-arc-meta">SET ARC</div>
+            <div class="set-arc-legend">
+              <span><i class="arc-dot ok"></i>和谐接拍</span>
+              <span><i class="arc-dot warn"></i>调性跨度</span>
+              <span><i class="arc-dot jump"></i>大跨速(需Echo)</span>
+              <span style="color:#6b7280;">· 点击任意衔接段直接试听</span>
+            </div>
+          </div>
+          <div class="set-arc-svg-wrap" id="set-arc-svg-wrap"></div>
+        </div>
+
         <div class="drag-hint" data-i18n="dragHint">拖动卡片调整 XDJ-RX3 最终排歌顺序 · 支持直接拖入 <strong>.djusb.json / .csv</strong> 或本地音频文件绑定 · 点击相邻曲目的 <strong>「听衔接」</strong> 即可预演真实 DJ 过渡</div>
         <div class="track-grid cols-2" id="track-grid"></div>
       </div>
@@ -484,8 +524,18 @@
       <div class="grid-summary-bar" id="grid-summary-bar"></div>
 
       <div class="grid-wf-preview-wrap">
-        <canvas class="grid-wf-canvas" id="grid-modal-canvas" width="640" height="62"></canvas>
+        <canvas class="grid-wf-canvas" id="grid-modal-canvas" width="640" height="58"></canvas>
         <div class="deck-phrase-ribbon" id="grid-modal-phrases"></div>
+        <div class="grid-zoom-box">
+          <div class="grid-zoom-head">
+            <span>局部 4x 放大滚动网格（红线 = Bar 1.1，白线 = 2/3/4 拍）</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button class="chip-btn" id="grid-preview-play-btn" type="button">▶ 播放/暂停</button>
+              <label class="metro-toggle"><input type="checkbox" id="grid-metronome-toggle" /> <span>节拍器 (咚-哒-哒-哒)</span></label>
+            </div>
+          </div>
+          <canvas class="grid-zoom-canvas" id="grid-zoom-canvas" width="640" height="48"></canvas>
+        </div>
       </div>
 
       <div class="grid-tools-box">
@@ -520,6 +570,21 @@
 
       <div class="modal-foot">
         <button class="btn" data-close-modal="modal-grid" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 5: Setlist Harmony & Transition Audit -->
+  <div class="modal-backdrop" id="modal-harmony-audit">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h3>整场 Set 和声与衔接体检</h3>
+        <button class="close-btn" data-close-modal="modal-harmony-audit" type="button">×</button>
+      </div>
+      <div class="audit-summary" id="audit-summary"></div>
+      <div class="audit-list" id="audit-list"></div>
+      <div class="modal-foot">
+        <button class="btn" data-close-modal="modal-harmony-audit" type="button">关闭</button>
       </div>
     </div>
   </div>

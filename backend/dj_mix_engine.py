@@ -275,6 +275,52 @@ MIX_TECHNIQUES: Dict[str, Dict[str, Any]] = {
         "anchor_mode": "echo_to_drop",
         "summary_zh": "A 往左狠拧 Color FX LPF 滤波器制造深沉水下闷响感，Bar 5.1 猛然拉下 CH1 并全频释放 CH2 的 B Drop，听觉反差极炸！",
     },
+
+    # ---------- 7. DARKWAVE / COLDWAVE / SYNTH / INDIE (4 techniques) ----------
+    "darkwave_vocal_mid_carve": {
+        "id": "darkwave_vocal_mid_carve",
+        "style": "darkwave",
+        "is_default": True,
+        "name_zh": "8小节人声避让 + 中频挖槽切入",
+        "short_zh": "人声避让挖中频",
+        "tag": "暗潮标配",
+        "default_bars": 8,
+        "anchor_mode": "outro_to_drop",
+        "summary_zh": "专为冷色调人声/失真吉他设计：先挖空 A 的中频 MID (-10dB) 防止双人声打架，CH2 推上 85% 铺入冰冷鼓机，Bar 5.1 换低音并顺滑撤出 CH1。",
+    },
+    "darkwave_cold_echo_wash": {
+        "id": "darkwave_cold_echo_wash",
+        "style": "darkwave",
+        "is_default": False,
+        "name_zh": "8小节冷氛围 Echo + 高通淡接",
+        "short_zh": "冷氛围Echo淡接",
+        "tag": "情绪连贯",
+        "default_bars": 8,
+        "anchor_mode": "breakdown_blend",
+        "summary_zh": "A 挂 3/4 拍清冷回声与轻度高通渐隐，让后朋克/冷潮吉他尾音在空间里飘散，同时 CH2 缓缓推起 B 的标志性合成器或贝斯线。",
+    },
+    "darkwave_drum_machine_cut": {
+        "id": "darkwave_drum_machine_cut",
+        "style": "darkwave",
+        "is_default": False,
+        "name_zh": "8小节鼓机 Intro 精准叠拍切入",
+        "short_zh": "鼓机Intro切入",
+        "tag": "冷峻利落",
+        "default_bars": 8,
+        "anchor_mode": "outro_to_drop",
+        "summary_zh": "锁死 B 的前奏鼓机 4 小节铺底，Bar 5.1 瞬间反拧 LOW 移交律动并果断下拉 CH1，适合节奏硬朗的 Coldwave / EBM / Synthwave。",
+    },
+    "darkwave_short_outro_slam": {
+        "id": "darkwave_short_outro_slam",
+        "style": "darkwave",
+        "is_default": False,
+        "name_zh": "4小节短尾奏回声收尾 + 踩拍切入",
+        "short_zh": "短尾奏回声切入",
+        "tag": "短尾救星",
+        "default_bars": 4,
+        "anchor_mode": "echo_to_drop",
+        "summary_zh": "专为尾奏极短或突然收尾的独立乐队/后朋克曲目打造：末段 4 小节给 A 拉高 Echo+HPF 自然飘散，踩准第 1 拍干净切入 B！",
+    },
 }
 
 # Backwards-compatible aliases from v1 technique IDs
@@ -446,6 +492,8 @@ def _pick_auto_technique(
     harmony: Dict[str, Any],
 ) -> Tuple[str, str]:
     if not bpm_sync["can_beatmatch"]:
+        if style_a == "darkwave" or style_b == "darkwave":
+            return "darkwave_cold_echo_wash", "Darkwave / Coldwave 曲目存在较大速度跨度，自动选用「冷氛围 Echo + 高通淡接」自然过桥"
         return "bass_echo_drop_slam", "两首曲目速度跨度超过 ±10%，自动选用「Echo Out + Drop 硬切」过桥"
 
     primary = style_b if style_b in EDM_STYLE_CATALOG else style_a
@@ -460,6 +508,11 @@ def _pick_auto_technique(
 
     if primary == "bass_trap" or style_a == "bass_trap":
         return "bass_echo_drop_slam", "重型 Bass / Trap 风格，避免底鼓冲突，推荐「4小节 Echo Out + Drop 硬切」"
+
+    if primary == "darkwave" or style_a == "darkwave":
+        if not harmony["compatible"]:
+            return "darkwave_cold_echo_wash", "Darkwave / Coldwave 风格且调性有跨度，推荐「冷氛围 Echo + 高通淡接」保留暗黑质感不撞调"
+        return "darkwave_vocal_mid_carve", "Darkwave / Post-Punk / Synth 风格，推荐「8小节人声避让 + 中频挖槽切入」防止人声吉他打架"
 
     if primary == "techno":
         if abs(bpm_sync["pct_diff"]) >= 2.8:
@@ -867,6 +920,67 @@ def _build_keyframes_and_steps(
             {"start_bar": bars, "end_bar": bars + 1, "u_start": 0.88, "u_end": 1.0, "badge": "💥 豁然炸出 B Drop", "title_zh": f"Bar {bars + 1}.1：猛拉 CH1 + 全频顶满 CH2！", "detail_zh": "Bar 5.1 瞬间拉死闷响的 CH1、放出全频通透的 B Drop，极致反差感瞬间炸场！"},
         ]
         tip = "XDJ-RX3 实操：A 播到最后 4 小节把 Color FX FILTER 匀速左拧到 8 点钟（LPF 闷声），下一小节第 1 拍猛拉 CH1 同时顶满 CH2 炸出 B！"
+        return kfs, steps, tip, "natural" if not bpm_sync["can_beatmatch"] else "match_b_then_restore"
+
+    # ==================== DARKWAVE / COLDWAVE / SYNTH TECHNIQUES ====================
+    if technique == "darkwave_vocal_mid_carve":
+        kfs = [
+            kf(0.00, ch1=1.00, ch2=0.00, b_low=-24, b_mid=-8, b_high=-2),
+            kf(0.28, ch1=0.96, ch2=0.72, a_mid=-8, b_low=-24, b_mid=-2, b_high=0),
+            kf(0.47, ch1=0.92, ch2=0.88, a_mid=-11, a_high=-2, b_low=-24, b_mid=0, b_high=0),
+            kf(0.51, ch1=0.80, ch2=1.00, a_low=-24, a_mid=-13, a_high=-4, a_filter=0.14, b_low=0, b_mid=0, b_high=0),
+            kf(0.82, ch1=0.32, ch2=1.00, a_low=-24, a_mid=-18, a_high=-10, a_filter=0.36, a_echo=0.22, b_low=0, b_mid=0, b_high=0),
+            kf(1.00, ch1=0.00, ch2=1.00, a_low=-24, a_mid=-24, a_high=-18, a_filter=0.50, a_echo=0.24, b_low=0, b_mid=0, b_high=0),
+        ]
+        steps = [
+            {"start_bar": 1, "end_bar": half, "u_start": 0.0, "u_end": 0.49, "badge": "🎚 挖 A 中频让位", "title_zh": f"Bar 1–{half}：先收 A 的 MID (-10dB)，CH2 推上 88%", "detail_zh": f"冷潮/后朋克最怕人声与吉他打架：先把 A 的中频挖空让路，B 对速 {pct_txt} 关 LOW 铺入鼓机。"},
+            {"start_bar": half + 1, "end_bar": bars, "u_start": 0.49, "u_end": 1.0, "badge": "⚡ 换低音 + 轻回声撤 A", "title_zh": f"Bar {half + 1}–{bars}：反拧 LOW，A 带微回声顺滑退场", "detail_zh": "顶满 CH2 交接贝斯低音，CH1 带着一缕清冷回声拉到底，情绪零割裂。"},
+        ]
+        tip = f"XDJ-RX3 实操（暗潮防人声打架）：先把 A 的 MID 旋钮左拧到 9 点钟挖出中频槽，B 关 LOW 推 CH2 到 85%，Bar {half + 1}.1 互换 LOW 并匀速拉下 CH1！"
+        return kfs, steps, tip, "match_b_then_restore"
+
+    if technique == "darkwave_cold_echo_wash":
+        kfs = [
+            kf(0.00, ch1=1.00, ch2=0.00, a_echo=0.10, b_low=-18, b_mid=-6, b_high=-4, b_filter=0.16),
+            kf(0.35, ch1=0.84, ch2=0.58, a_low=-10, a_mid=-6, a_filter=0.28, a_echo=0.46, b_low=-12, b_mid=-1, b_high=0, b_filter=0.06),
+            kf(0.68, ch1=0.42, ch2=0.92, a_low=-22, a_mid=-14, a_filter=0.52, a_echo=0.68, b_low=-2, b_mid=0, b_high=0, b_filter=0.00),
+            kf(1.00, ch1=0.00, ch2=1.00, a_low=-24, a_mid=-24, a_filter=0.66, a_echo=0.48, b_low=0, b_mid=0, b_high=0, b_filter=0.00),
+        ]
+        steps = [
+            {"start_bar": 1, "end_bar": half, "u_start": 0.0, "u_end": 0.50, "badge": "🌫 冷回声铺氛围", "title_zh": f"Bar 1–{half}：A 挂清冷 Echo + 轻 HPF，CH2 缓推 60%", "detail_zh": "让 A 的合成器/冷吉他拉出空间尾音，CH2 轻推带出 B 的标志性暗黑动机。"},
+            {"start_bar": half + 1, "end_bar": bars, "u_start": 0.50, "u_end": 1.0, "badge": "🎚 顶满 CH2 飘散 CH1", "title_zh": f"Bar {half + 1}–{bars}：A 溶入高通回声，B 全频接管", "detail_zh": "即使两首歌速度或调性略异，也能用空间雾感丝滑衔接。"},
+        ]
+        tip = "XDJ-RX3 实操：Beat FX 选 ECHO(3/4 拍) 轻开 11 点钟，A 轻拧 HPF 并缓拉 CH1，同时匀速推起 CH2，用空间感无缝过桥！"
+        return kfs, steps, tip, "match_b_then_restore" if bpm_sync["can_beatmatch"] else "natural"
+
+    if technique == "darkwave_drum_machine_cut":
+        kfs = [
+            kf(0.00, ch1=1.00, ch2=0.00, b_low=-24, b_mid=-4, b_high=0),
+            kf(0.45, ch1=0.98, ch2=0.90, a_mid=-4, b_low=-24, b_mid=0, b_high=0),
+            kf(0.50, ch1=0.38, ch2=1.00, a_low=-24, a_mid=-12, a_filter=0.28, b_low=0, b_mid=0, b_high=0),
+            kf(0.85, ch1=0.08, ch2=1.00, a_low=-24, a_mid=-20, a_filter=0.52, b_low=0, b_mid=0, b_high=0),
+            kf(1.00, ch1=0.00, ch2=1.00, a_low=-24, a_mid=-24, a_filter=0.64, b_low=0, b_mid=0, b_high=0),
+        ]
+        steps = [
+            {"start_bar": 1, "end_bar": half, "u_start": 0.0, "u_end": 0.48, "badge": "🥁 鼓机 Intro 叠拍", "title_zh": f"Bar 1–{half}：CH2 快推至 90% 叠入冰冷鼓机", "detail_zh": f"B 锁拍从 {anchor_b_label} 切入，只露干净鼓点预告节奏切换。"},
+            {"start_bar": half + 1, "end_bar": bars, "u_start": 0.48, "u_end": 1.0, "badge": "✂️ 干脆换低音拉 CH1", "title_zh": f"Bar {half + 1}–{bars}：瞬间反拧 LOW + 果断拉下 CH1", "detail_zh": "冷峻利落不拖泥带水，完整保留 Coldwave / EBM 工业节奏感。"},
+        ]
+        tip = "XDJ-RX3 实操：B 从鼓机前奏（关 LOW）推 CH2 到 90% 叠 4 小节，Bar 5.1 瞬间互换 LOW 并果断拉下 CH1！"
+        return kfs, steps, tip, "match_b_then_restore"
+
+    if technique == "darkwave_short_outro_slam":
+        kfs = [
+            kf(0.00, ch1=1.00, ch2=0.00, a_echo=0.12),
+            kf(0.40, ch1=0.96, ch2=0.00, a_low=-8, a_filter=0.25, a_echo=0.52),
+            kf(0.84, ch1=0.82, ch2=0.00, a_low=-20, a_filter=0.56, a_echo=0.84),
+            kf(0.90, ch1=0.00, ch2=1.00, xfader=0.95, a_low=-24, a_filter=0.72, a_echo=0.82, b_low=0, b_mid=0, b_high=0),
+            kf(1.00, ch1=0.00, ch2=1.00, xfader=1.00, a_low=-24, a_filter=0.78, a_echo=0.55, b_low=0, b_mid=0, b_high=0),
+        ]
+        steps = [
+            {"start_bar": 1, "end_bar": bars, "u_start": 0.0, "u_end": 0.88, "badge": "🔊 短尾回声延展", "title_zh": f"Bar 1–{bars}：A 末段拉高 Echo + HPF 延展尾音", "detail_zh": "解决后朋克/乐队曲目尾奏太短的痛点：用 3/4 拍回声自然兜住结尾空白。"},
+            {"start_bar": bars, "end_bar": bars + 1, "u_start": 0.88, "u_end": 1.0, "badge": "⚡ 踩拍干净切 B", "title_zh": f"Bar {bars + 1}.1：拉死 CH1、顶满 CH2 切入 B！", "detail_zh": "踩准 Bar 1.1 第 1 拍干净切入下一首，绝不冷场断档。"},
+        ]
+        tip = "XDJ-RX3 实操（短尾奏救星）：曲尾最后 4 小节给 A 开 Beat FX ECHO(3/4) + 右拧 HPF，回声飘起时直接拉死 CH1 按 B Cue 切入！"
         return kfs, steps, tip, "natural" if not bpm_sync["can_beatmatch"] else "match_b_then_restore"
 
     # ==================== DEFAULT: HOUSE 16-BAR BASS SWAP ====================

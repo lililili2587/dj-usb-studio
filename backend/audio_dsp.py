@@ -611,10 +611,27 @@ EDM_STYLE_CATALOG: Dict[str, Dict[str, Any]] = {
         "default_technique": "bass_echo_drop_slam",
         "color": "#f43f5e",
     },
+    "darkwave": {
+        "id": "darkwave",
+        "name_zh": "Darkwave / Coldwave / Synth",
+        "name_en": "Darkwave / Coldwave / Synth",
+        "short": "Darkwave",
+        "bpm_range": [100, 162],
+        "default_technique": "darkwave_vocal_mid_carve",
+        "color": "#94a3b8",
+    },
 }
 
 _STYLE_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "dnb": ("drum & bass", "drum and bass", "dnb", "d&b", "jungle", "liquid funk", "neurofunk", "jump up"),
+    "darkwave": (
+        "darkwave", "coldwave", "post-punk", "post punk", "goth", "gothic", "synthwave",
+        "synth-pop", "synthpop", "new wave", "minimal wave", "minimal synth", "ebm",
+        "witch house", "indie dance", "shoegaze", "alternative", "dark synth",
+        "lebanon hanover", "hapax", "holygram", "rendez-vous", "molchat doma",
+        "crystal castles", "she past away", "boy harsher", "joy division",
+        "twin tribes", "drab majesty", "mareux", "clan of xymox", "bauhaus",
+    ),
     "bass_trap": ("dubstep", "riddim", "trap", "brostep", "future bass", "bass music", "hip hop", "hip-hop", "halftime", "grime", "hardstyle", "rawstyle", "hardcore"),
     "techno": ("techno", "minimal", "acid", "industrial", "peak time", "driving", "hard techno", "melodic techno", "schranz"),
     "trance_prog": ("trance", "psytrance", "progressive", "uplifting", "melodic house", "organic house", "anjuna"),
@@ -627,7 +644,7 @@ def _match_style_from_text(*texts: str) -> str:
     hay = " ".join(str(t or "").lower() for t in texts)
     if not hay.strip():
         return ""
-    for style_id in ("dnb", "bass_trap", "edm_drop", "techno", "trance_prog", "house"):
+    for style_id in ("dnb", "darkwave", "bass_trap", "edm_drop", "techno", "trance_prog", "house"):
         for kw in _STYLE_KEYWORDS[style_id]:
             if kw in hay:
                 return style_id
@@ -960,8 +977,9 @@ def _build_drop_profile_and_style(
     phrases: List[Dict[str, Any]],
     genre_tag: str = "",
     title: str = "",
+    artist: str = "",
 ) -> Tuple[str, Dict[str, Any]]:
-    """Build structured Drop cognition profile and classify track into one of 6 DJ EDM styles."""
+    """Build structured Drop cognition profile and classify track into one of 7 DJ EDM styles."""
     bar_ms = (60000.0 / max(50.0, float(bpm or 120.0))) * 4.0
     total_bars = max(1, int(round((duration_sec * 1000.0 - first_beat_ms) / bar_ms)))
 
@@ -1014,7 +1032,7 @@ def _build_drop_profile_and_style(
     }
 
     # Style inference: metadata tag first (high confidence), then acoustic DSP voting
-    tag_style = _match_style_from_text(genre_tag, title)
+    tag_style = _match_style_from_text(genre_tag, title, artist)
     if tag_style:
         return tag_style, drop_profile
 
@@ -1132,7 +1150,7 @@ def infer_style_and_drop_from_track(track: Dict[str, Any]) -> Tuple[str, Dict[st
     if existing_style in EDM_STYLE_CATALOG:
         return existing_style, dp
 
-    tag_style = _match_style_from_text(track.get("genre", ""), track.get("title", ""), " ".join(track.get("tags") or []))
+    tag_style = _match_style_from_text(track.get("genre", ""), track.get("title", ""), track.get("artist", ""), " ".join(track.get("tags") or []))
     if tag_style:
         return tag_style, dp
 

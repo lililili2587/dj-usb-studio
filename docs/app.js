@@ -31,9 +31,10 @@
     edm_drop: { short: 'EDM Drop', name: 'EDM / Big Room / Bass House', icon: '🔥' },
     trance_prog: { short: 'Trance/Prog', name: 'Trance / Progressive', icon: '🌊' },
     dnb: { short: 'DnB', name: 'Drum & Bass / Jungle', icon: '🥁' },
-    bass_trap: { short: 'Bass/Trap', name: 'Dubstep / Trap / Bass', icon: '💥' }
+    bass_trap: { short: 'Bass/Trap', name: 'Dubstep / Trap / Bass', icon: '💥' },
+    darkwave: { short: 'Darkwave', name: 'Darkwave / Coldwave / Synth', icon: '🖤' }
   };
-  const STYLE_CYCLE_ORDER = ['house', 'techno', 'edm_drop', 'trance_prog', 'dnb', 'bass_trap'];
+  const STYLE_CYCLE_ORDER = ['house', 'techno', 'edm_drop', 'trance_prog', 'dnb', 'bass_trap', 'darkwave'];
 
   const CAMELOT_KEY_NAMES = {
     '1A': 'Ab min', '2A': 'Eb min', '3A': 'Bb min', '4A': 'F min',
@@ -148,14 +149,67 @@
     return false;
   }
 
-  function smartSequenceTracks(tracks) {
+  function bestBpmRatio(bpmA, bpmB) {
+    const a = Number(bpmA) || 0;
+    const b = Number(bpmB) || 0;
+    if (a < 45 || b < 45) return { pct: 0, mode: 'direct', canMatch: true };
+    const cands = [
+      { mode: 'direct', ratio: a / b },
+      { mode: 'double', ratio: a / (b * 2) },
+      { mode: 'half', ratio: a / (b * 0.5) }
+    ].sort((x, y) => Math.abs(x.ratio - 1) - Math.abs(y.ratio - 1));
+    const best = cands[0];
+    const pct = (best.ratio - 1) * 100;
+    return { pct, mode: best.mode, canMatch: Math.abs(pct) <= 10.0 };
+  }
+
+  function suggestTransposeSemitones(refCamelot, targetCamelot) {
+    if (!parseCamelot(refCamelot) || !parseCamelot(targetCamelot)) return 0;
+    if (camelotCompatible(refCamelot, targetCamelot)) return 0;
+    for (const delta of [1, -1, 2, -2, 3, -3]) {
+      const shifted = shiftCamelotLocal(targetCamelot, delta);
+      if (shifted && camelotCompatible(refCamelot, shifted)) return delta;
+    }
+    return 0;
+  }
+
+  function smartSequenceTracks(tracks, preset = 'warmup') {
     if (tracks.length <= 2) return [...tracks];
     const pool = [...tracks];
-    // Start with lowest energy / mid-low BPM analyzed track
-    pool.sort((a, b) => (a.energy || 3) - (b.energy || 3) || (a.bpm || 120) - (b.bpm || 120));
+    const n = pool.length;
+
+    // Choose opening track according to performance curve preset
+    if (preset === 'bpm_smooth') {
+      pool.sort((a, b) => (a.bpm || 124) - (b.bpm || 124));
+    } else if (preset === 'harmonic_dark') {
+      pool.sort((a, b) => (a.energy || 3) - (b.energy || 3) || String(a.camelot || '99').localeCompare(String(b.camelot || '99')));
+    } else {
+      pool.sort((a, b) => (a.energy || 3) - (b.energy || 3) || (a.bpm || 120) - (b.bpm || 120));
+    }
+
     const ordered = [pool.shift()];
     while (pool.length > 0) {
       const prev = ordered[ordered.length - 1];
+      const posFrac = ordered.length / Math.max(1, n - 1);
+      // Target energy profile per preset
+      let targetEnergy = 3;
+      if (preset === 'warmup') {
+        targetEnergy = 1.5 + posFrac * 3.3; // Smooth climb 1.5 -> 4.8
+      } else if (preset === 'peak_wave') {
+        // Double peak: build -> peak 1 (~0.35) -> breather (~0.58) -> peak 2 (~0.82) -> cool down
+        targetEnergy = posFrac < 0.35
+          ? 2.0 + (posFrac / 0.35) * 2.8
+          : posFrac < 0.58
+          ? 4.8 - ((posFrac - 0.35) / 0.23) * 2.0
+          : posFrac < 0.84
+          ? 2.8 + ((posFrac - 0.58) / 0.26) * 2.2
+          : 5.0 - ((posFrac - 0.84) / 0.16) * 1.8;
+      } else if (preset === 'harmonic_dark') {
+        targetEnergy = 2.6 + Math.sin(posFrac * Math.PI) * 1.6;
+      } else {
+        targetEnergy = prev.energy || 3;
+      }
+
       let bestIdx = 0;
       let bestScore = -1e9;
       for (let i = 0; i < pool.length; i++) {
@@ -163,22 +217,32 @@
         let score = 0;
         const a = parseCamelot(prev.camelot);
         const b = parseCamelot(cand.camelot);
+        const harmWeight = preset === 'harmonic_dark' ? 1.55 : 1.0;
         if (a && b) {
           const d = Math.min((b.num - a.num + 12) % 12, (a.num - b.num + 12) % 12);
-          if (d === 0 && a.letter === b.letter) score += 40;
-          else if (d === 0 && a.letter !== b.letter) score += 36;
-          else if (d === 1 && a.letter === b.letter) score += 32;
-          else if (((b.num - a.num + 12) % 12) === 2 && a.letter === b.letter) score += 20;
-          else score -= d * 5;
+          if (d === 0 && a.letter === b.letter) score += 42 * harmWeight;
+          else if (d === 0 && a.letter !== b.letter) score += 38 * harmWeight;
+          else if (d === 1 && a.letter === b.letter) score += 34 * harmWeight;
+          else if (((b.num - a.num + 12) % 12) === 2 && a.letter === b.letter) score += 22 * harmWeight;
+          else score -= d * 6 * harmWeight;
         }
+
         if (prev.bpm && cand.bpm) {
-          const bDiff = Math.abs(cand.bpm - prev.bpm);
-          score += Math.max(-25, 22 - bDiff * 2.2);
+          if (preset === 'harmonic_dark') {
+            const br = bestBpmRatio(prev.bpm, cand.bpm);
+            score += br.canMatch ? Math.max(-10, 20 - Math.abs(br.pct) * 2.0) : -24;
+          } else if (preset === 'bpm_smooth') {
+            const pctDiff = Math.abs((cand.bpm - prev.bpm) / Math.max(45, prev.bpm)) * 100;
+            score += pctDiff <= 4 ? (34 - pctDiff * 5) : (-16 - pctDiff * 3.5);
+          } else {
+            const bDiff = Math.abs(cand.bpm - prev.bpm);
+            score += Math.max(-28, 24 - bDiff * 2.1);
+          }
         }
-        // Slight preference for smooth rising energy
-        const eDiff = (cand.energy || 3) - (prev.energy || 3);
-        if (eDiff >= 0 && eDiff <= 1) score += 8;
-        else score -= Math.abs(eDiff) * 3;
+
+        const candE = Number(cand.energy || 3);
+        const eGap = Math.abs(candE - targetEnergy);
+        score += preset === 'peak_wave' ? (16 - eGap * 7.5) : (10 - eGap * 4.0);
 
         if (score > bestScore) {
           bestScore = score;
@@ -188,6 +252,340 @@
       ordered.push(pool.splice(bestIdx, 1)[0]);
     }
     return ordered;
+  }
+
+  function renderSetArc(list) {
+    const strip = document.getElementById('set-arc-strip');
+    const metaEl = document.getElementById('set-arc-meta');
+    const wrap = document.getElementById('set-arc-svg-wrap');
+    if (!strip || !wrap) return;
+
+    const playable = list.filter((t) => Boolean(t.file_path));
+    if (playable.length < 2) {
+      strip.style.display = 'none';
+      return;
+    }
+    strip.style.display = 'block';
+
+    const totalSec = playable.reduce((s, t) => s + (Number(t.duration) || 0), 0);
+    const bpms = playable.map((t) => Number(t.bpm) || 124);
+    const minBpm = Math.min(...bpms);
+    const maxBpm = Math.max(...bpms);
+    const bpmSpan = Math.max(12, maxBpm - minBpm);
+
+    let okTransitions = 0;
+    const totalTrans = playable.length - 1;
+    const transMeta = [];
+    for (let i = 0; i < totalTrans; i++) {
+      const a = playable[i];
+      const b = playable[i + 1];
+      const keyOk = !a.camelot || !b.camelot || camelotCompatible(a.camelot, b.camelot);
+      const br = bestBpmRatio(a.bpm, b.bpm);
+      let status = 'ok';
+      if (!br.canMatch) status = 'jump';
+      else if (!keyOk) status = 'warn';
+      if (status === 'ok') okTransitions += 1;
+      transMeta.push({ a, b, status, keyOk, br });
+    }
+
+    const smoothPct = Math.round((okTransitions / Math.max(1, totalTrans)) * 100);
+    const mins = Math.round(totalSec / 60);
+    if (metaEl) {
+      metaEl.textContent = `SET ARC · ${playable.length} 首 · 约 ${mins} 分钟 · ${minBpm.toFixed(0)}–${maxBpm.toFixed(0)} BPM · 平顺度 ${smoothPct}%`;
+    }
+
+    const W = Math.max(600, playable.length * 56);
+    const H = 76;
+    const padX = 24;
+    const plotW = W - padX * 2;
+    const stepX = playable.length > 1 ? plotW / (playable.length - 1) : 0;
+
+    const pts = playable.map((t, i) => {
+      const x = padX + i * stepX;
+      const bpm = Number(t.bpm) || 124;
+      const y = 50 - ((bpm - minBpm) / bpmSpan) * 32; // y in [18..50]
+      const eH = Math.max(6, Math.min(26, (Number(t.energy) || 3) * 5));
+      return { x, y, eH, t, i };
+    });
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;
+    // Subtle energy bars behind BPM curve
+    pts.forEach((p) => {
+      svg += `<rect x="${(p.x - 7).toFixed(1)}" y="${(64 - p.eH).toFixed(1)}" width="14" height="${p.eH.toFixed(1)}" rx="2" fill="rgba(56,189,248,0.12)" />`;
+    });
+
+    // Colored transition segments (clickable to audition A->B)
+    transMeta.forEach((tm, idx) => {
+      const p1 = pts[idx];
+      const p2 = pts[idx + 1];
+      const stroke = tm.status === 'ok' ? '#2dd4bf' : tm.status === 'warn' ? '#f59e0b' : '#f43f5e';
+      const dash = tm.status === 'jump' ? 'stroke-dasharray="4 3"' : '';
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const tip = `#${idx + 1} ${tm.a.title} (${tm.a.bpm ? Number(tm.a.bpm).toFixed(0) : '--'}/${tm.a.camelot || '--'}) → #${idx + 2} ${tm.b.title} (${tm.b.bpm ? Number(tm.b.bpm).toFixed(0) : '--'}/${tm.b.camelot || '--'})`;
+      svg += `<g class="arc-trans-hit" data-arc-a="${escapeHtml(tm.a.id)}" data-arc-b="${escapeHtml(tm.b.id)}" style="cursor:pointer;">`;
+      svg += `<title>点击试听衔接：${escapeHtml(tip)}</title>`;
+      svg += `<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="transparent" stroke-width="14" />`;
+      svg += `<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="${stroke}" stroke-width="2.2" ${dash} />`;
+      if (tm.status !== 'ok') {
+        svg += `<circle cx="${midX.toFixed(1)}" cy="${midY.toFixed(1)}" r="3.4" fill="${stroke}" />`;
+      }
+      svg += `</g>`;
+    });
+
+    // Track nodes + order/BPM labels
+    pts.forEach((p) => {
+      svg += `<g class="arc-node-hit" data-arc-track="${escapeHtml(p.t.id)}" style="cursor:pointer;">`;
+      svg += `<title>#${p.i + 1} ${escapeHtml(p.t.artist)} - ${escapeHtml(p.t.title)} (${p.t.bpm ? Number(p.t.bpm).toFixed(1) : '--'} BPM · ${escapeHtml(p.t.camelot || '--')})</title>`;
+      svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="#0f1116" stroke="#38bdf8" stroke-width="1.8" />`;
+      svg += `<text x="${p.x.toFixed(1)}" y="${(p.y - 7).toFixed(1)}" text-anchor="middle" fill="#9ca3af" font-size="8.5" font-weight="700">${p.t.bpm ? Math.round(p.t.bpm) : ''}</text>`;
+      svg += `<text x="${p.x.toFixed(1)}" y="73" text-anchor="middle" fill="#6b7280" font-size="8.5" font-weight="700">${String(p.i + 1).padStart(2, '0')}</text>`;
+      svg += `</g>`;
+    });
+
+    svg += `</svg>`;
+    wrap.innerHTML = svg;
+
+    wrap.querySelectorAll('.arc-trans-hit').forEach((g) => {
+      g.addEventListener('click', async () => {
+        const trA = state.tracks.find((x) => x.id === g.getAttribute('data-arc-a'));
+        const trB = state.tracks.find((x) => x.id === g.getAttribute('data-arc-b'));
+        if (!trA || !trB) return;
+        state.selectedTechnique = 'auto';
+        const card = document.querySelector(`.track-card[data-track-id="${CSS.escape(trB.id)}"]`);
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        try {
+          const plan = await mixer.auditionPairTransition(trA, trB, { technique: 'auto' });
+          showToast(`🎧 正在演示「${plan.technique_info?.short_zh || 'DJ 混音'}」：${trA.title} → ${trB.title}`);
+        } catch (err) {
+          showToast(`预听衔接失败：${err.message}`);
+        }
+      });
+    });
+
+    wrap.querySelectorAll('.arc-node-hit').forEach((g) => {
+      g.addEventListener('click', () => {
+        const tid = g.getAttribute('data-arc-track');
+        const card = document.querySelector(`.track-card[data-track-id="${CSS.escape(tid)}"]`);
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    });
+  }
+
+  function openHarmonyAuditModal() {
+    const modal = document.getElementById('modal-harmony-audit');
+    const summaryEl = document.getElementById('audit-summary');
+    const listEl = document.getElementById('audit-list');
+    if (!modal || !summaryEl || !listEl) return;
+
+    const playable = getVisibleTracks().filter((t) => Boolean(t.file_path));
+    if (playable.length < 2) {
+      summaryEl.innerHTML = `<span>当前歌单至少需要 2 首已匹配本地音频才能执行和声与衔接体检。</span>`;
+      listEl.innerHTML = '';
+      modal.classList.add('visible');
+      return;
+    }
+
+    let okCnt = 0;
+    let warnCnt = 0;
+    let jumpCnt = 0;
+    const rows = [];
+
+    for (let i = 0; i < playable.length - 1; i++) {
+      const a = playable[i];
+      const b = playable[i + 1];
+      const keyOk = !a.camelot || !b.camelot || camelotCompatible(a.camelot, b.camelot);
+      const br = bestBpmRatio(a.bpm, b.bpm);
+      const sugSemi = !keyOk ? suggestTransposeSemitones(a.camelot, b.camelot) : 0;
+      const sugCam = sugSemi ? shiftCamelotLocal(b.camelot, sugSemi) : '';
+      let cls = '';
+      let badge = '✅ 和谐且可对拍';
+      if (!br.canMatch) {
+        cls = 'jump';
+        jumpCnt++;
+        badge = `🔴 速度跨度 ${br.pct >= 0 ? '+' : ''}${br.pct.toFixed(1)}%（建议 Echo Out 硬切或调整顺序）`;
+      } else if (!keyOk) {
+        cls = 'warn';
+        warnCnt++;
+        badge = `🟡 调性跨度 ${a.camelot || '--'} → ${b.camelot || '--'}${sugSemi ? `（建议将下首改调 ${sugSemi > 0 ? `+${sugSemi}` : sugSemi}st → ${sugCam}）` : '（建议用 Echo Out 过渡）'}`;
+      } else {
+        okCnt++;
+      }
+      rows.push({ idx: i, a, b, cls, badge, sugSemi, sugCam, br });
+    }
+
+    summaryEl.innerHTML = `
+      <span class="pill fmt-ok">✅ 顺滑衔接 ${okCnt} 处</span>
+      <span class="pill fmt-miss">🟡 调性跨度 ${warnCnt} 处</span>
+      <span class="pill" style="background:rgba(244,63,94,0.14);color:#fda4af;border-color:rgba(244,63,94,0.35);">🔴 大跨速 ${jumpCnt} 处</span>
+      <span style="margin-left:auto;color:#9ca3af;">共检测 ${rows.length} 处相邻衔接</span>
+    `;
+
+    listEl.innerHTML = rows
+      .map(
+        (r) => `
+        <div class="audit-row ${r.cls}">
+          <div class="audit-row-info">
+            <div class="audit-row-title">#${r.idx + 1} ${escapeHtml(r.a.title)} → #${r.idx + 2} ${escapeHtml(r.b.title)}</div>
+            <div class="audit-row-sub">${r.a.bpm ? Number(r.a.bpm).toFixed(1) : '--'} BPM (${escapeHtml(r.a.camelot || '--')}) → ${r.b.bpm ? Number(r.b.bpm).toFixed(1) : '--'} BPM (${escapeHtml(r.b.camelot || '--')}) · ${escapeHtml(r.badge)}</div>
+          </div>
+          <div class="audit-row-actions">
+            ${r.sugSemi ? `<button class="btn primary sm" data-audit-tp="${escapeHtml(r.b.id)}" data-audit-semi="${r.sugSemi}" type="button">改调 ${r.sugSemi > 0 ? `+${r.sugSemi}` : r.sugSemi}st</button>` : ''}
+            <button class="btn sm" data-audit-play-a="${escapeHtml(r.a.id)}" data-audit-play-b="${escapeHtml(r.b.id)}" type="button">▶ 试听衔接</button>
+          </div>
+        </div>
+      `
+      )
+      .join('');
+
+    listEl.querySelectorAll('[data-audit-tp]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tid = btn.getAttribute('data-audit-tp');
+        const semi = Number(btn.getAttribute('data-audit-semi') || 0);
+        if (!tid || !semi) return;
+        const origTxt = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '改调中…';
+        try {
+          const curTr = state.tracks.find((x) => x.id === tid);
+          const nextSemi = Math.max(-6, Math.min(6, (Number(curTr?.transpose_semitones) || 0) + semi));
+          await api(`/api/tracks/${encodeURIComponent(tid)}/transpose`, {
+            method: 'POST',
+            body: JSON.stringify({ semitones: nextSemi, mode: 'preserve_tempo' })
+          });
+          await refreshState();
+          openHarmonyAuditModal();
+          showToast(`🎹 已将「${curTr?.title || ''}」改调 ${semi > 0 ? `+${semi}` : semi} 半音以匹配上首调性！`, 3400);
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = origTxt;
+          showToast(`改调失败：${err.message}`);
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-audit-play-a]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const trA = state.tracks.find((x) => x.id === btn.getAttribute('data-audit-play-a'));
+        const trB = state.tracks.find((x) => x.id === btn.getAttribute('data-audit-play-b'));
+        if (!trA || !trB) return;
+        modal.classList.remove('visible');
+        state.selectedTechnique = 'auto';
+        try {
+          await mixer.auditionPairTransition(trA, trB, { technique: 'auto' });
+        } catch (err) {
+          showToast(`试听失败：${err.message}`);
+        }
+      });
+    });
+
+    modal.classList.add('visible');
+  }
+
+  async function exportPrintableCueSheet() {
+    const playable = getVisibleTracks().filter((t) => Boolean(t.file_path));
+    if (playable.length === 0) {
+      showToast('当前歌单没有已匹配曲目可导出演出单');
+      return;
+    }
+    const activePlName = document.getElementById('active-playlist-title')?.textContent?.trim() || 'DJ Setlist';
+    showToast('正在生成上机演出备忘单 (Cue Sheet)…');
+
+    const plans = [];
+    for (let i = 0; i < playable.length - 1; i++) {
+      try {
+        const p = await api('/api/mix/plan', {
+          method: 'POST',
+          body: JSON.stringify({ track_a_id: playable[i].id, track_b_id: playable[i + 1].id, style: 'auto', technique: 'auto' })
+        });
+        plans.push(p);
+      } catch {
+        plans.push(null);
+      }
+    }
+
+    const totalMins = Math.round(playable.reduce((s, t) => s + (Number(t.duration) || 0), 0) / 60);
+    const rowsHtml = playable
+      .map((t, i) => {
+        const plan = i > 0 ? plans[i - 1] : null;
+        const sm = STYLE_META_MAP[t.edm_style] || { short: t.edm_style || '--' };
+        const mixCell = plan
+          ? `<div><strong>${escapeHtml(plan.technique_info?.short_zh || plan.active_technique)}</strong> (${plan.transition_bars}b)</div>
+             <div class="sub">A 出: Bar ${plan.deck_a?.start_bar || 1} (${formatTime((plan.deck_a?.mix_start_ms || 0) / 1000)}) → B 进: Bar ${plan.deck_b?.start_bar || 1} (${formatTime((plan.deck_b?.cue_in_ms || 0) / 1000)})</div>
+             <div class="tip">${escapeHtml(plan.xdj_rx3_tip || '')}</div>`
+          : `<div class="sub">开场曲 (Intro / Bar 1.1)</div>`;
+        return `
+          <tr>
+            <td class="num">${String(i + 1).padStart(2, '0')}</td>
+            <td><div class="title">${escapeHtml(t.title)}</div><div class="sub">${escapeHtml(t.artist)}${t.album ? ` · ${escapeHtml(t.album)}` : ''}</div></td>
+            <td class="mono">${t.bpm ? Number(t.bpm).toFixed(1) : '--'}</td>
+            <td class="key">${escapeHtml(t.camelot || '--')}</td>
+            <td><span class="tag">${escapeHtml(sm.short)}</span></td>
+            <td>${mixCell}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0" />
+<title>${escapeHtml(activePlName)} — DJ USB Studio 演出备忘单</title>
+<style>
+  body { margin:0; padding:24px; background:#0a0b0d; color:#f3f4f6; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width:980px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #262a33; padding-bottom:14px; margin-bottom:18px; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:20px; letter-spacing:-0.01em; }
+  .meta { color:#9ca3af; font-size:12.5px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:0.06em; color:#9ca3af; padding:8px 10px; border-bottom:1px solid #262a33; }
+  td { padding:10px; border-bottom:1px solid #1b1e26; vertical-align:top; }
+  .num { font-weight:800; color:#f97316; font-variant-numeric:tabular-nums; }
+  .title { font-weight:700; color:#fff; }
+  .sub { font-size:11.5px; color:#9ca3af; margin-top:2px; }
+  .tip { font-size:11px; color:#6ee7b7; margin-top:4px; line-height:1.45; }
+  .mono { font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .key { font-weight:800; color:#2dd4bf; white-space:nowrap; }
+  .tag { display:inline-block; padding:2px 7px; border-radius:4px; background:#191d24; border:1px solid #2b303b; font-size:11px; color:#d1d5db; white-space:nowrap; }
+  @media print {
+    body { background:#fff; color:#111; padding:10px; }
+    .title { color:#000; }
+    .sub { color:#444; }
+    .tip { color:#0f766e; }
+    th, td { border-color:#ddd; }
+    .tag { background:#f3f4f6; border-color:#d1d5db; color:#111; }
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>🎧 ${escapeHtml(activePlName)} — Setlist Cue Sheet</h1>
+        <div class="meta">DJ USB Studio (XDJ-RX3) · 共 ${playable.length} 首 · 约 ${totalMins} 分钟 · 导出时间 ${new Date().toLocaleString()}</div>
+      </div>
+      <button onclick="window.print()" style="background:#f97316;color:#fff;border:none;padding:7px 14px;border-radius:6px;font-weight:700;cursor:pointer;">🖨 打印 / 存 PDF</button>
+    </header>
+    <table>
+      <thead>
+        <tr><th>#</th><th>曲目 / 歌手</th><th>BPM</th><th>Key</th><th>风格</th><th>推荐接歌技法 · 出入点 & XDJ-RX3 提示</th></tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+  </div>
+</body>
+</html>`;
+
+    const safeName = activePlName.replace(/[\\/:*?"<>|]+/g, '_').slice(0, 48) || 'setlist';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    a.download = `${safeName}-cue-sheet.html`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 250);
+    showToast(`✅ 已导出演出备忘单「${safeName}-cue-sheet.html」（手机打开或打印即可上机！）`, 3600);
   }
 
   function renderStyleTechniquePicker(activeStyleId, activeTechId, recommendedTechId) {
@@ -592,6 +990,7 @@
     if (copyMissBtn) copyMissBtn.style.display = unmatchedCnt > 0 ? 'inline-block' : 'none';
 
     const list = getVisibleTracks();
+    renderSetArc(list);
     if (list.length === 0) {
       grid.innerHTML = `
         <div class="empty-state">
@@ -1120,18 +1519,27 @@
     }
   });
 
+  document.getElementById('btn-harmony-audit')?.addEventListener('click', openHarmonyAuditModal);
+  document.getElementById('btn-export-cuesheet')?.addEventListener('click', exportPrintableCueSheet);
+  document.getElementById('btn-shortcuts-help')?.addEventListener('click', () => {
+    showToast('⌨ 快捷键：Space 播停A · Shift+Space 播停B · 1–4 A Cue · 7–0 B Cue · B 瞬切低音 · ←/→ 横推 · C 居中 · M 预听衔接', 5200);
+  });
+
   document.getElementById('btn-smart-sequence')?.addEventListener('click', async () => {
     if (state.activePlaylistId === 'all') {
       showToast('请先在左侧选择一个具体歌单再执行智能排歌');
       return;
     }
-    const ordered = smartSequenceTracks(state.tracks);
+    const presetSel = document.getElementById('smart-preset-select');
+    const preset = presetSel?.value || 'warmup';
+    const presetLabel = presetSel?.options?.[presetSel.selectedIndex]?.text || preset;
+    const ordered = smartSequenceTracks(state.tracks, preset);
     await api(`/api/playlists/${encodeURIComponent(state.activePlaylistId)}/reorder`, {
       method: 'POST',
       body: JSON.stringify({ track_ids: ordered.map((x) => x.id) })
     });
     await refreshState();
-    showToast('✨ 已按 Camelot 调性 + BPM + 能量曲线智能重排并保存！');
+    showToast(`✨ 已按「${presetLabel}」演出曲线智能重排并保存！`);
   });
 
   document.getElementById('btn-automix-set')?.addEventListener('click', () => {
@@ -1212,7 +1620,13 @@
   // Modals
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      document.getElementById(btn.getAttribute('data-close-modal'))?.classList.remove('visible');
+      const targetId = btn.getAttribute('data-close-modal');
+      document.getElementById(targetId)?.classList.remove('visible');
+      if (targetId === 'modal-grid') {
+        mixer.setMetronomeEnabled(false);
+        const metroCb = document.getElementById('grid-metronome-toggle');
+        if (metroCb) metroCb.checked = false;
+      }
     });
   });
 
@@ -1793,6 +2207,55 @@
     const bpm = Number(document.getElementById('grid-bpm-input')?.value || 0);
     if (bpm >= 50 && bpm <= 220) {
       runGridAlign({ action: 'set_bpm', bpm, update_cues: true }, `✅ BPM 已设为 ${bpm.toFixed(2)} 并重对齐乐段网格！`);
+    }
+  });
+  document.getElementById('grid-metronome-toggle')?.addEventListener('change', (e) => {
+    mixer.setMetronomeEnabled(Boolean(e.target.checked));
+    if (e.target.checked) showToast('🥁 网格节拍器已开启（高音咚 = Bar 1.1，短哒 = 2/3/4 拍）');
+  });
+  document.getElementById('grid-preview-play-btn')?.addEventListener('click', () => {
+    const tr = state.tracks.find((x) => x.id === state.gridTrackId);
+    if (!tr || !tr.file_path) return;
+    if (mixer.decks.a.track?.id !== tr.id) {
+      mixer.loadTrack('a', tr, { autoPlay: true });
+    } else {
+      mixer.togglePlay('a');
+    }
+  });
+
+  // Keyboard DJ Controller Shortcuts
+  window.addEventListener('keydown', (e) => {
+    const tag = (e.target?.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    if (e.code === 'Space') {
+      e.preventDefault();
+      mixer.togglePlay(e.shiftKey ? 'b' : 'a');
+    } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
+      mixer.triggerHotCue('a', Number(e.code.slice(-1)));
+    } else if (e.code === 'Digit7') {
+      mixer.triggerHotCue('b', 1);
+    } else if (e.code === 'Digit8') {
+      mixer.triggerHotCue('b', 2);
+    } else if (e.code === 'Digit9') {
+      mixer.triggerHotCue('b', 3);
+    } else if (e.code === 'Digit0') {
+      mixer.triggerHotCue('b', 4);
+    } else if (e.code === 'KeyB') {
+      const owner = mixer.instantBassSwap();
+      showToast(`⚡ 瞬切低音 (Bass Swap)：已将底鼓重心交给 Deck ${owner}`);
+    } else if (e.code === 'ArrowLeft') {
+      e.preventDefault();
+      mixer.nudgeCrossfader(-0.08);
+    } else if (e.code === 'ArrowRight') {
+      e.preventDefault();
+      mixer.nudgeCrossfader(0.08);
+    } else if (e.code === 'KeyC') {
+      mixer.centerCrossfader();
+      showToast('🎛 横推已归中（双竖推控音模式）');
+    } else if (e.code === 'KeyM') {
+      document.getElementById('btn-automix-pair')?.click();
     }
   });
 

@@ -1,8 +1,8 @@
 // DJ USB Studio — Standalone Offline Browser Engine (GitHub Pages Web Edition)
 // Runs 100% locally in the browser with ZERO server required:
-//   1. Real-time Web Audio synthesized multi-style EDM Demo Crate (House / EDM / Techno / DnB)
+//   1. Real-time Web Audio synthesized multi-style EDM Demo Crate (House / EDM / Techno / DnB / Darkwave)
 //   2. Local user audio file drop/picker + client-side DSP (3-band waveform, BPM, Key, Drop & Phrase detection)
-//   3. Complete port of all 6 EDM Styles x 22 Real-DJ Techniques (CH1/CH2 vertical faders + Tempo riding + EQ/Filter/Echo)
+//   3. Complete port of all 7 EDM Styles x 26 Real-DJ Techniques (CH1/CH2 vertical faders + Tempo riding + EQ/Filter/Echo)
 //   4. Native browser export to Pioneer rekordbox.xml & .djusb.json crate bundle
 (function (global) {
   const EDM_STYLES = [
@@ -11,7 +11,8 @@
     { id: 'edm_drop', name_zh: 'EDM / Big Room / Bass House', short: 'EDM Drop', bpm_range: [122, 134], default_technique: 'edm_drop_swap', color: '#f97316' },
     { id: 'trance_prog', name_zh: 'Trance / Progressive', short: 'Trance/Prog', bpm_range: [126, 142], default_technique: 'trance_breakdown_blend', color: '#22d3ee' },
     { id: 'dnb', name_zh: 'Drum & Bass / Jungle', short: 'DnB', bpm_range: [160, 180], default_technique: 'dnb_double_drop_switch', color: '#10b981' },
-    { id: 'bass_trap', name_zh: 'Dubstep / Trap / Bass', short: 'Bass/Trap', bpm_range: [135, 156], default_technique: 'bass_echo_drop_slam', color: '#f43f5e' }
+    { id: 'bass_trap', name_zh: 'Dubstep / Trap / Bass', short: 'Bass/Trap', bpm_range: [135, 156], default_technique: 'bass_echo_drop_slam', color: '#f43f5e' },
+    { id: 'darkwave', name_zh: 'Darkwave / Coldwave / Synth', short: 'Darkwave', bpm_range: [96, 156], default_technique: 'darkwave_vocal_mid_carve', color: '#94a3b8' }
   ];
 
   const MIX_TECHNIQUES = {
@@ -41,7 +42,12 @@
     bass_echo_drop_slam: { id: 'bass_echo_drop_slam', style: 'bass_trap', is_default: true, name_zh: '4小节 Echo Out + Drop 硬切', short_zh: 'Echo Out硬切Drop', tag: '经典标配', default_bars: 4, anchor_mode: 'echo_to_drop', summary_zh: 'A 开 3/4 拍 Echo Out + 右拧 HPF 清空底鼓，Bar 5.1 瞬间拉死 CH1 满血砸入 B 的主 Drop！' },
     bass_halftime_tempo_bridge: { id: 'bass_halftime_tempo_bridge', style: 'bass_trap', is_default: false, name_zh: '8小节 Breakdown 变速过桥 (Tempo Bridge)', short_zh: 'Break变速过桥', tag: '大跨速神技', default_bars: 8, anchor_mode: 'breakdown_blend', summary_zh: '在无鼓 Breakdown 中慢推 CH2 并滑动 Tempo 推钮平滑过渡 BPM 落差。' },
     bass_fakeout_double_drop: { id: 'bass_fakeout_double_drop', style: 'bass_trap', is_default: false, name_zh: '8小节重低音换头术 (Bass Fake-Out)', short_zh: '重低音换头术', tag: '核爆反转', default_bars: 8, anchor_mode: 'drop_align', summary_zh: 'A Build 骗满期待，Drop 第 1 拍猛拉 CH1 瞬间甩出 B 的重低音 Drop！' },
-    bass_lpf_sub_drop: { id: 'bass_lpf_sub_drop', style: 'bass_trap', is_default: false, name_zh: '4小节低通潜入水下 + 瞬间炸出 (LPF Cut)', short_zh: '低通沉水硬切', tag: '反差冲击', default_bars: 4, anchor_mode: 'echo_to_drop', summary_zh: 'A 左拧 LPF 制造水下闷响反差，Bar 5.1 瞬间撤 A 全频炸出 B Drop！' }
+    bass_lpf_sub_drop: { id: 'bass_lpf_sub_drop', style: 'bass_trap', is_default: false, name_zh: '4小节低通潜入水下 + 瞬间炸出 (LPF Cut)', short_zh: '低通沉水硬切', tag: '反差冲击', default_bars: 4, anchor_mode: 'echo_to_drop', summary_zh: 'A 左拧 LPF 制造水下闷响反差，Bar 5.1 瞬间撤 A 全频炸出 B Drop！' },
+
+    darkwave_vocal_mid_carve: { id: 'darkwave_vocal_mid_carve', style: 'darkwave', is_default: true, name_zh: '8小节人声避让中频雕刻 (Vocal Mid Carve)', short_zh: '人声避让中频雕刻', tag: '暗潮标配', default_bars: 8, anchor_mode: 'outro_to_drop', summary_zh: '专治后朋/暗潮人声打架：推起 CH2 时深挖 B 中频，待 A 人声句尾再互换 MID 与 LOW，冷峻不断情绪。' },
+    darkwave_cold_echo_wash: { id: 'darkwave_cold_echo_wash', style: 'darkwave', is_default: false, name_zh: '8小节冷峻合成器回声雾化 (Cold Echo Wash)', short_zh: '冷峻回声雾化', tag: '跨速万能', default_bars: 8, anchor_mode: 'breakdown_blend', summary_zh: 'A 挂 3/4 拍冷色调 Echo + 轻扫高通拉出雾气余韵，B 从低通暗影中缓缓浮现，无视 BPM 跨度。' },
+    darkwave_drum_machine_cut: { id: 'darkwave_drum_machine_cut', style: 'darkwave', is_default: false, name_zh: '8小节复古鼓机 Bassline 换轨 (Drum Machine Cut)', short_zh: '复古鼓机换轨', tag: '冷浪推子', default_bars: 8, anchor_mode: 'outro_to_drop', summary_zh: '前 4 小节用 CH2 预告冷浪合成器贝斯与鼓机，Bar 5.1 利落换低音，迅速压下 CH1 保持冷冽脉冲。' },
+    darkwave_short_outro_slam: { id: 'darkwave_short_outro_slam', style: 'darkwave', is_default: false, name_zh: '4小节短尾奏干脆切入 (Short Outro Slam)', short_zh: '4小节短尾干切', tag: '真鼓/短尾', default_bars: 4, anchor_mode: 'echo_to_drop', summary_zh: '适合没有长 DJ Outro 的乐队编曲与 Post-Punk：尾奏 4 小节挂轻回声，Bar 5.1 干脆拉下 CH1 直接进 B 前奏。' }
   };
 
   function getTechniquesByStyle() {
@@ -415,7 +421,8 @@
     const parts = stem.includes(' - ') ? stem.split(' - ') : ['Local Track', stem];
     const artist = parts[0].trim();
     const title = parts.slice(1).join(' - ').trim() || stem;
-    const style = bpm >= 158 ? 'dnb' : bpm >= 139 || bpm < 105 ? 'bass_trap' : bpm >= 131 ? 'techno' : 'house';
+    const isDarkwaveName = /(darkwave|coldwave|post[\s-]?punk|goth|synthwave|ebm|minimal synth|lebanon hanover|hapax|holygram|rendez[\s-]?vous|molchat|crystal castles|she past away|boy harsher|depeche|joy division)/i.test(stem);
+    const style = isDarkwaveName ? 'darkwave' : (bpm >= 158 ? 'dnb' : bpm >= 139 || bpm < 105 ? 'bass_trap' : bpm >= 131 ? 'techno' : 'house');
     const camPool = ['8A', '9A', '7A', '10A', '6A', '11A'];
     const cam = camPool[Math.abs(stem.length * 7 + Math.round(bpm)) % camPool.length];
     const tid = `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -513,6 +520,71 @@
     const q1 = Math.max(1, Math.floor(bars / 4));
     const q3 = Math.max(half + 1, Math.floor((bars * 3) / 4));
     const pct = `${bpmSync.pct_diff >= 0 ? '+' : ''}${bpmSync.pct_diff.toFixed(1)}%`;
+
+    if (tech === 'darkwave_vocal_mid_carve') {
+      return {
+        tempo_mode: bpmSync.can_beatmatch ? 'match_b_then_restore' : 'natural',
+        keyframes: [
+          kf(0.00, { ch1: 1, ch2: 0, b_low: -20, b_mid: -22, b_high: -6 }),
+          kf(0.32, { ch1: 1, ch2: 0.80, a_mid: -2, b_low: -20, b_mid: -18, b_high: 0 }),
+          kf(0.52, { ch1: 0.88, ch2: 0.98, a_low: -22, a_mid: -18, a_filter: 0.16, b_low: 0, b_mid: 0, b_high: 0 }),
+          kf(0.80, { ch1: 0.36, ch2: 1.0, a_low: -24, a_mid: -24, a_filter: 0.38, a_echo: 0.32, b_low: 0, b_mid: 0, b_high: 0 }),
+          kf(1.00, { ch1: 0, ch2: 1.0, a_low: -24, a_mid: -24, a_filter: 0.52, a_echo: 0.25, b_low: 0, b_mid: 0, b_high: 0 })
+        ],
+        steps: [
+          { start_bar: 1, end_bar: half, u_start: 0, u_end: 0.50, badge: '🖤 深挖 B 中频', title_zh: `Bar 1–${half}：B 砍 LOW+MID 避让人声，CH2 推至 80%`, detail_zh: '仅让 B 的合成器质感与鼓机脉冲垫底，绝不和 A 人声/主吉他打架。' },
+          { start_bar: half + 1, end_bar: bars, u_start: 0.50, u_end: 1.0, badge: '🎛 互换 MID+LOW', title_zh: `Bar ${half + 1}–${bars}：A 句尾反拧中低频 + 轻挂回声退场`, detail_zh: '顶满 CH2 释放 B 主旋律与 Bassline，同时收掉 A 中频并顺滑拉下 CH1。' }
+        ],
+        tip: 'XDJ-RX3 实操：Darkwave/Post-Punk 切歌最怕人声打架！进 B 前把 B 的 LOW 和 MID 同时拧到 7 点钟，等 A 唱完一句再瞬间互换 MID+LOW！'
+      };
+    }
+
+    if (tech === 'darkwave_cold_echo_wash' || tech === 'darkwave_short_outro_slam') {
+      const isShort = tech === 'darkwave_short_outro_slam';
+      return {
+        tempo_mode: bpmSync.can_beatmatch ? 'match_b_then_restore' : 'natural',
+        keyframes: isShort ? [
+          kf(0.00, { ch1: 1, ch2: 0 }),
+          kf(0.55, { ch1: 0.96, ch2: 0, a_filter: 0.18, a_echo: 0.45 }),
+          kf(0.86, { ch1: 0.86, ch2: 0, a_low: -16, a_filter: 0.42, a_echo: 0.72 }),
+          kf(0.92, { ch1: 0, ch2: 1, xfader: 0.92, a_low: -24, a_filter: 0.58, a_echo: 0.76, b_low: 0 }),
+          kf(1.00, { ch1: 0, ch2: 1, xfader: 1.0, a_low: -24, a_filter: 0.65, a_echo: 0.48, b_low: 0 })
+        ] : [
+          kf(0.00, { ch1: 1, ch2: 0, b_low: -16, b_filter: -0.58 }),
+          kf(0.35, { ch1: 0.92, ch2: 0.66, a_filter: 0.24, a_echo: 0.54, b_low: -12, b_filter: -0.40 }),
+          kf(0.68, { ch1: 0.44, ch2: 0.96, a_low: -20, a_filter: 0.48, a_echo: 0.72, b_low: 0, b_filter: -0.10 }),
+          kf(1.00, { ch1: 0, ch2: 1.0, a_low: -24, a_filter: 0.64, a_echo: 0.50, b_low: 0, b_filter: 0 })
+        ],
+        steps: isShort ? [
+          { start_bar: 1, end_bar: bars, u_start: 0, u_end: 0.88, badge: '🌫 尾奏轻回声', title_zh: `Bar 1–${bars}：A 尾奏挂 3/4 拍回声清场`, detail_zh: '适合没有长 DJ Outro 的乐队/真鼓曲目。' },
+          { start_bar: bars, end_bar: bars + 1, u_start: 0.88, u_end: 1.0, badge: '🖤 干脆切入 B', title_zh: `Bar ${bars + 1}.1：拉死 CH1 直接放出 B 前奏！`, detail_zh: '零跑马风险，直接保留乐队原速律动。' }
+        ] : [
+          { start_bar: 1, end_bar: half, u_start: 0, u_end: 0.5, badge: '🌫 A 回声雾化', title_zh: `Bar 1–${half}：A 挂 Echo 雾化 + B 低通暗影浮现`, detail_zh: '让两首暗潮曲在冷色调空间回声里自然融化。' },
+          { start_bar: half + 1, end_bar: bars, u_start: 0.5, u_end: 1.0, badge: '🌙 B 滤镜渐开', title_zh: `Bar ${half + 1}–${bars}：拧回 B LPF 全频接管`, detail_zh: 'CH1 顺滑退场，不挑 BPM 落差。' }
+        ],
+        tip: isShort
+          ? 'XDJ-RX3 实操：真鼓/短尾 Post-Punk 不必硬对长拍，尾奏开 ECHO(3/4 拍) 后直接拉死 CH1 踩拍进 B！'
+          : 'XDJ-RX3 实操：A 开 Beat FX ECHO(3/4 拍) 轻扫高通，同时 B 左拧 LPF 慢推 CH2，回声雾气中拧开 B 滤镜接管！'
+      };
+    }
+
+    if (tech === 'darkwave_drum_machine_cut') {
+      return {
+        tempo_mode: bpmSync.can_beatmatch ? 'match_b_then_restore' : 'natural',
+        keyframes: [
+          kf(0.00, { ch1: 1, ch2: 0, b_low: -24, b_mid: -8 }),
+          kf(0.42, { ch1: 1, ch2: 0.86, b_low: -24, b_mid: -2, b_high: 0 }),
+          kf(0.52, { ch1: 0.78, ch2: 1.0, a_low: -24, a_mid: -10, b_low: 0, b_mid: 0 }),
+          kf(0.82, { ch1: 0.18, ch2: 1.0, a_low: -24, a_mid: -20, a_filter: 0.36, b_low: 0 }),
+          kf(1.00, { ch1: 0, ch2: 1.0, a_low: -24, a_mid: -24, a_filter: 0.52, b_low: 0 })
+        ],
+        steps: [
+          { start_bar: 1, end_bar: half, u_start: 0, u_end: 0.5, badge: '🥁 鼓机预告', title_zh: `Bar 1–${half}：B 关 LOW 推 CH2 至 86% 叠入鼓机`, detail_zh: '先让冷浪合成器与复古鼓机铺入节奏。' },
+          { start_bar: half + 1, end_bar: bars, u_start: 0.5, u_end: 1.0, badge: '⚡ 利落换低音', title_zh: `Bar ${half + 1}–${bars}：换低音并果断压下 CH1`, detail_zh: '保持冷冽紧致的脉冲感。' }
+        ],
+        tip: 'XDJ-RX3 实操：前 4 小节 B 关 LOW 推 CH2 露复古鼓机，Bar 5.1 干脆互换 LOW 并快速压下 CH1！'
+      };
+    }
 
     if (tech === 'edm_drop_swap' || tech === 'bass_fakeout_double_drop' || tech === 'house_vocal_drop_cut' || tech === 'dnb_echo_tease_slam') {
       return {
@@ -646,8 +718,16 @@
     let recTech = 'house_16bar_bass_swap';
     let reason = '经典四拍结构，推荐 16 小节长混 + 低音互换';
     if (!bpmSync.can_beatmatch) {
-      recTech = 'bass_echo_drop_slam';
-      reason = '两首曲目速度跨度超过 ±10%，自动选用「Echo Out + Drop 硬切」过桥';
+      if (styleA === 'darkwave' || styleB === 'darkwave') {
+        recTech = 'darkwave_cold_echo_wash';
+        reason = 'Darkwave / Coldwave 曲目存在速度跨度，自动选用「冷峻合成器回声雾化」无痕过桥';
+      } else {
+        recTech = 'bass_echo_drop_slam';
+        reason = '两首曲目速度跨度超过 ±10%，自动选用「Echo Out + Drop 硬切」过桥';
+      }
+    } else if (styleB === 'darkwave' || styleA === 'darkwave') {
+      recTech = 'darkwave_vocal_mid_carve';
+      reason = '检测到 Darkwave / Coldwave / Post-Punk 风格，推荐「人声避让中频雕刻」避免人声与合成器打架';
     } else if (styleB === 'edm_drop' || styleA === 'edm_drop') {
       recTech = Math.abs(bpmSync.pct_diff) >= 2.8 ? 'edm_tempo_build_climb' : 'edm_drop_swap';
       reason = recTech === 'edm_tempo_build_climb' ? 'EDM 风格存在速度差，推荐「Build 推速爬坡 + 炸 Drop」' : '检测到明显 Build → Drop 结构，推荐音乐节「Drop 换头术」';
@@ -771,6 +851,7 @@
       synthDemoTrack({ id: 'demo-house', title: 'Midnight Groove (House Demo)', artist: 'DJ Studio Synth', bpm: 124.0, camelot: '8A', musical_key: 'A min', edm_style: 'house', rootHz: 110.0, layout: [['intro', 8], ['chorus', 16], ['down', 8], ['chorus', 16], ['outro', 8]] }),
       synthDemoTrack({ id: 'demo-edm', title: 'Apex Horizon (EDM Drop Demo)', artist: 'DJ Studio Synth', bpm: 128.0, camelot: '9A', musical_key: 'E min', edm_style: 'edm_drop', rootHz: 123.47, layout: [['intro', 8], ['up', 8], ['chorus', 16], ['down', 8], ['chorus', 16], ['outro', 8]] }),
       synthDemoTrack({ id: 'demo-techno', title: 'Warehouse Pulse (Techno Demo)', artist: 'DJ Studio Synth', bpm: 134.0, camelot: '9A', musical_key: 'E min', edm_style: 'techno', rootHz: 98.0, layout: [['intro', 12], ['chorus', 20], ['outro', 12]] }),
+      synthDemoTrack({ id: 'demo-darkwave', title: 'Nocturne Concrete (Darkwave Demo)', artist: 'DJ Studio Synth', bpm: 136.0, camelot: '6A', musical_key: 'G min', edm_style: 'darkwave', rootHz: 98.0, layout: [['intro', 8], ['chorus', 16], ['down', 8], ['chorus', 16], ['outro', 8]] }),
       synthDemoTrack({ id: 'demo-dnb', title: 'Velocity Rush (DnB Demo)', artist: 'DJ Studio Synth', bpm: 172.0, camelot: '10A', musical_key: 'B min', edm_style: 'dnb', rootHz: 130.81, layout: [['intro', 12], ['chorus', 16], ['down', 8], ['chorus', 16], ['outro', 8]], dnbMode: true })
     ];
     demos.forEach(({ blobUrl, track }) => {
@@ -1018,7 +1099,7 @@
     const bridge = document.getElementById('bridge-pill');
     if (bridge) {
       bridge.innerHTML = '<span class="status-dot"></span><span>网页离线版 (Web Audio)</span>';
-      bridge.title = '纯浏览器离线运行：自带 4 首多风格 Demo 曲库，可拖入任意本地音频离线分析';
+      bridge.title = '纯浏览器离线运行：自带 5 首多风格 Demo 曲库（7 大风格 × 26 种技法），可拖入任意本地音频离线分析';
     }
 
     const scanBtn = document.getElementById('btn-scan-folder');

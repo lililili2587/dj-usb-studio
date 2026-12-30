@@ -204,6 +204,8 @@
       this.setAutoMixQueue = null;
       this.setAutoMixIndex = 0;
       this._mixRunSeq = 0; // Monotonic anti-reentrancy token for async transition launches
+      this.metronomeEnabled = false;
+      this._lastMetroBeat = -9999;
       this.decks = {
         a: this._createDeckState('a', 1.0),
         b: this._createDeckState('b', 1.0)
@@ -1297,6 +1299,250 @@
       }
     }
 
+    // ========================================================
+    // Tactile Keyboard DJ Controls & Metronome / Phase Scopes
+    // ========================================================
+    togglePlay(key = 'a') {
+      const d = this.decks[key];
+      if (!d || !d.track) return false;
+      this._ensureGraph(key);
+      if (d.audio.paused) this._safePlay(key);
+      else d.audio.pause();
+      return true;
+    }
+
+    triggerHotCue(key, slot) {
+      const d = this.decks[key];
+      if (!d || !d.track) return false;
+      const hit = (d.track.cues || []).find((c) => Number(c.hot_cue) === Number(slot));
+      if (!hit) return false;
+      this._ensureGraph(key);
+      d.audio.currentTime = Math.max(0, (Number(hit.time_ms) || 0) / 1000);
+      if (d.audio.paused) this._safePlay(key);
+      return true;
+    }
+
+    instantBassSwap() {
+      this._ensureGraph('a');
+      this._ensureGraph('b');
+      const lowA = Number(document.getElementById('deck-a-eq-low')?.value || 0);
+      const lowB = Number(document.getElementById('deck-b-eq-low')?.value || 0);
+      // Swap whichever deck currently owns the sub-bass
+      if (lowA >= lowB) {
+        this._setEq('a', 'low', -24);
+        this._setEq('b', 'low', 0);
+        return 'B';
+      }
+      this._setEq('a', 'low', 0);
+      this._setEq('b', 'low', -24);
+      return 'A';
+    }
+
+    nudgeCrossfader(delta) {
+      this.xfader = Math.max(0, Math.min(1, this.xfader + delta));
+      this._applyMixerGains();
+    }
+
+    centerCrossfader() {
+      this.xfader = 0.5;
+      this._applyMixerGains();
+    }
+
+    setMetronomeEnabled(enabled) {
+      this.metronomeEnabled = Boolean(enabled);
+      this._lastMetroBeat = -9999;
+      if (this.metronomeEnabled) this._ensureGraph('a');
+    }
+
+    _playMetronomeClick(isDownbeat) {
+      if (!this.ctx || this.ctx.state !== 'running') return;
+      try {
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(isDownbeat ? 1480 : 880, now);
+        gain.gain.setValueAtTime(isDownbeat ? 0.24 : 0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.045);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.05);
+      } catch {}
+    }
+
+    _tickMetronome() {
+      if (!this.metronomeEnabled) return;
+      const d = this.decks.a;
+      if (!d.track || d.audio.paused || d.audio.ended) {
+        this._lastMetroBeat = -9999;
+        return;
+      }
+      const bpm = Number(d.track.bpm) || 0;
+      if (bpm < 40) return;
+      const beatMs = 60000.0 / bpm;
+      const firstMs = Number(d.track.first_beat_ms) || 0;
+      const curMs = (d.audio.currentTime || 0) * 1000.0;
+      if (curMs < firstMs - 20) return;
+      const beatIdx = Math.floor((curMs - firstMs) / beatMs);
+      if (beatIdx !== this._lastMetroBeat) {
+        const prev = this._lastMetroBeat;
+        this._lastMetroBeat = beatIdx;
+        if (prev !== -9999 && Math.abs(beatIdx - prev) <= 2) {
+          this._playMetronomeClick(((beatIdx % 4) + 4) % 4 === 0);
+        }
+      }
+    }
+
+    _drawScrollingTrackLane(ctx, track, curSec, durSec, yTop, laneH, windowSec, laneLabel, accentColor) {
+      const w = ctx.canvas.width;
+      const midY = yTop + laneH * 0.5;
+      const halfWin = windowSec * 0.5;
+      const tStart = curSec - halfWin;
+      const tEnd = curSec + halfWin;
+
+      // Subtle lane background & centerline
+      ctx.fillStyle = 'rgba(255,255,255,0.02)';
+      ctx.fillRect(0, yTop, w, laneH);
+      ctx.fillStyle = 'rgba(255,255,255,0.07)';
+      ctx.fillRect(0, midY - 0.5, w, 1);
+
+      if (!track || durSec <= 0.5) {
+        ctx.fillStyle = '#4b5563';
+        ctx.font = 'bold 10px -apple-system, sans-serif';
+        ctx.fillText(`${laneLabel} · 未载入`, 8, yTop + 14);
+        return;
+      }
+
+      // Draw interpolated 3-band waveform across visible window
+      const wf = Array.isArray(track.waveform_ui) ? track.waveform_ui : [];
+      if (wf.length > 1) {
+        const cols = Math.min(240, Math.floor(w / 3));
+        const colW = w / cols;
+        for (let i = 0; i < cols; i++) {
+          const t = tStart + (i / cols) * windowSec;
+          if (t < 0 || t > durSec) continue;
+          const fIdx = (t / durSec) * (wf.length - 1);
+          const i0 = Math.floor(fIdx);
+          const i1 = Math.min(wf.length - 1, i0 + 1);
+          const frac = fIdx - i0;
+          const a = wf[i0] || [0, 0, 0];
+          const b = wf[i1] || [0, 0, 0];
+          const low = (a[0] + (b[0] - a[0]) * frac) / 100;
+          const mid = (a[1] + (b[1] - a[1]) * frac) / 100;
+          const high = (a[2] + (b[2] - a[2]) * frac) / 100;
+          const x = i * colW;
+
+          const hL = Math.max(1, low * (laneH * 0.44));
+          const hM = Math.max(1, mid * (laneH * 0.34));
+          const hH = Math.max(1, high * (laneH * 0.22));
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
+          ctx.fillRect(x, midY - hL, Math.max(1.5, colW * 0.78), hL * 2);
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.75)';
+          ctx.fillRect(x, midY - hM, Math.max(1.5, colW * 0.78), hM * 2);
+          ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+          ctx.fillRect(x, midY - hH, Math.max(1.5, colW * 0.78), hH * 2);
+        }
+      }
+
+      // Draw exact scrolling Beatgrid ticks (Red = Bar X.1 downbeat, White = Beats 2/3/4)
+      const bpm = Number(track.bpm) || 0;
+      if (bpm >= 40) {
+        const beatSec = 60.0 / bpm;
+        const firstSec = (Number(track.first_beat_ms) || 0) / 1000.0;
+        const firstBeatIdx = Math.max(0, Math.floor((tStart - firstSec) / beatSec));
+        const lastBeatIdx = Math.ceil((tEnd - firstSec) / beatSec);
+        for (let bi = firstBeatIdx; bi <= lastBeatIdx; bi++) {
+          const bt = firstSec + bi * beatSec;
+          if (bt < 0 || bt > durSec) continue;
+          const x = ((bt - tStart) / windowSec) * w;
+          const isBar = bi % 4 === 0;
+          const isPhrase = bi % 16 === 0;
+          ctx.fillStyle = isBar ? (isPhrase ? '#f97316' : '#f43f5e') : 'rgba(255, 255, 255, 0.28)';
+          ctx.fillRect(x, yTop, isBar ? 1.6 : 1, isBar ? laneH : 7);
+          if (!isBar) ctx.fillRect(x, yTop + laneH - 7, 1, 7);
+          if (isBar && laneH >= 32) {
+            ctx.fillStyle = isPhrase ? '#fdba74' : 'rgba(244, 63, 94, 0.9)';
+            ctx.font = 'bold 8px -apple-system, sans-serif';
+            ctx.fillText(`${Math.floor(bi / 4) + 1}`, x + 3, yTop + 9);
+          }
+        }
+      }
+
+      // Lane badge
+      ctx.fillStyle = 'rgba(6, 7, 9, 0.78)';
+      ctx.fillRect(4, yTop + laneH - 15, 42, 13);
+      ctx.fillStyle = accentColor;
+      ctx.font = 'bold 9px -apple-system, sans-serif';
+      ctx.fillText(laneLabel, 8, yTop + laneH - 5);
+    }
+
+    _renderPhaseScope() {
+      const strip = document.getElementById('mix-coach-strip');
+      const canvas = document.getElementById('phase-scope-canvas');
+      if (!strip || !canvas || !strip.classList.contains('visible')) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const dA = this.decks.a;
+      const dB = this.decks.b;
+      const curA = Number.isFinite(dA.audio.currentTime) ? dA.audio.currentTime : 0;
+      const curB = Number.isFinite(dB.audio.currentTime) ? dB.audio.currentTime : 0;
+      const durA = Number.isFinite(dA.audio.duration) && dA.audio.duration > 0 ? dA.audio.duration : (dA.track?.duration || 0);
+      const durB = Number.isFinite(dB.audio.duration) && dB.audio.duration > 0 ? dB.audio.duration : (dB.track?.duration || 0);
+
+      // Scale window speed inversely with playbackRate so visual beat spacing matches when synced!
+      const winA = 9.0 * (dA.rate || 1.0);
+      const winB = 9.0 * (dB.rate || 1.0);
+      const halfH = Math.floor(h / 2) - 1;
+
+      this._drawScrollingTrackLane(ctx, dA.track, curA, durA, 0, halfH, winA, 'DECK A', '#38bdf8');
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(0, halfH, w, 2);
+      this._drawScrollingTrackLane(ctx, dB.track, curB, durB, halfH + 2, h - halfH - 2, winB, 'DECK B', '#2dd4bf');
+
+      // Center Pioneer fixed playhead line
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(w / 2 - 1, 0, 2, h);
+
+      // Live Beat Phase Lock Readout
+      const lockEl = document.getElementById('phase-lock-pill');
+      if (lockEl) {
+        if (dA.track?.bpm && dB.track?.bpm && (!dA.audio.paused || !dB.audio.paused)) {
+          const beatA = 60.0 / (dA.track.bpm * (dA.rate || 1.0));
+          const beatB = 60.0 / (dB.track.bpm * (dB.rate || 1.0));
+          const pA = (((curA - (dA.track.first_beat_ms || 0) / 1000) / beatA) % 1 + 1) % 1;
+          const pB = (((curB - (dB.track.first_beat_ms || 0) / 1000) / beatB) % 1 + 1) % 1;
+          let diff = pB - pA;
+          if (diff > 0.5) diff -= 1;
+          if (diff < -0.5) diff += 1;
+          const diffMs = Math.round(diff * beatA * 1000);
+          const locked = Math.abs(diffMs) <= 28;
+          lockEl.textContent = locked ? `PHASE LOCKED (${diffMs >= 0 ? '+' : ''}${diffMs}ms)` : `相位差 ${diffMs >= 0 ? '+' : ''}${diffMs}ms`;
+          lockEl.classList.toggle('locked', locked);
+        } else {
+          lockEl.textContent = 'PHASE METER · 上下双轨对拍';
+          lockEl.classList.remove('locked');
+        }
+      }
+    }
+
+    _renderGridZoomScope() {
+      const modal = document.getElementById('modal-grid');
+      const canvas = document.getElementById('grid-zoom-canvas');
+      if (!modal || !canvas || !modal.classList.contains('visible')) return;
+      const d = this.decks.a;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const cur = Number.isFinite(d.audio.currentTime) ? d.audio.currentTime : 0;
+      const dur = Number.isFinite(d.audio.duration) && d.audio.duration > 0 ? d.audio.duration : (d.track?.duration || 0);
+      this._drawScrollingTrackLane(ctx, d.track, cur, dur, 0, canvas.height, 8.0, '4x ZOOM', '#f97316');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(canvas.width / 2 - 1, 0, 2, canvas.height);
+    }
+
     _startRaf() {
       const tick = () => {
         ['a', 'b'].forEach((key) => {
@@ -1316,6 +1562,9 @@
             ph.style.left = `${pct.toFixed(2)}%`;
           }
         });
+        this._tickMetronome();
+        this._renderPhaseScope();
+        this._renderGridZoomScope();
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
