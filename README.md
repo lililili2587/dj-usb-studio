@@ -3,6 +3,8 @@
 **Pioneer XDJ-RX3 本地整曲排歌 · 真实 DJ 混音演示 · 原生 U 盘写入工作台**  
 *Full-Track Local DJ Set Sequencer, Style-Aware Real-DJ Transition Coach & Native Pioneer XDJ-RX3 USB Exporter*
 
+> 📖 **完整中文使用说明书**：[点击阅读 USER_GUIDE.md](./USER_GUIDE.md)（含三端安装指南、5 分钟上手流程、22 种换歌技巧速查与常见问题）
+
 ---
 
 ## 三端快速体验 · Downloads & Live Web Edition
