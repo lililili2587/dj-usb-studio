@@ -668,20 +668,22 @@ input, textarea, select {
 .phrase-seg.kind-down { background: rgba(139, 92, 246, 0.52); }
 .phrase-seg.kind-outro { background: rgba(20, 184, 166, 0.5); }
 
-/* Deck Hardware Controls Strip */
+/* Deck Hardware Controls Strip — Clean 2-Row Layout (Row 1: Transport + Cues, Row 2: EQ/Filter + Tempo) */
 .deck-controls {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: nowrap;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
 }
 
 .deck-transport-group {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  flex-shrink: 0;
+  width: 100%;
+  flex-wrap: wrap;
 }
 
 .deck-transport,
@@ -746,22 +748,26 @@ input, textarea, select {
 .cue-pad.set[data-slot="3"] { background: rgba(230, 30, 60, 0.24); border-color: #e61e3c; color: #fecdd3; }
 .cue-pad.set[data-slot="4"] { background: rgba(56, 189, 248, 0.24); border-color: #38bdf8; color: #bae6fd; }
 
-/* Custom Tactile Sliders (Goodbye ugly native range inputs!) */
+/* Custom Tactile Sliders (Row 2: Full-Width EQ + Filter + Tempo — Zero Clipping!) */
 .deck-eq-pitch {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: 1fr minmax(126px, 0.58fr);
+  align-items: stretch;
   gap: 8px;
+  width: 100%;
   min-width: 0;
 }
 
 .eq-strip {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
-  gap: 7px;
-  padding: 4px 8px;
-  border-radius: 7px;
-  background: #0c0e12;
-  border: 1px solid var(--border);
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: var(--screen);
+  border: 0.5px solid var(--separator);
+  min-width: 0;
 }
 
 .mini-slider {
@@ -769,10 +775,11 @@ input, textarea, select {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  font-size: 8.5px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: var(--text-3);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--label-2);
+  min-width: 0;
 }
 
 .mini-slider input[type="range"],
@@ -785,8 +792,10 @@ input, textarea, select {
 }
 
 .mini-slider input[type="range"] {
-  width: 46px;
-  height: 12px;
+  width: 100%;
+  max-width: 64px;
+  min-width: 32px;
+  height: 14px;
 }
 
 .mini-slider input[type="range"]::-webkit-slider-runnable-track {
@@ -2454,13 +2463,15 @@ input, textarea, select {
   width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+  border-radius: 10px;
+  background: var(--screen);
+  border: 0.5px solid rgba(255, 255, 255, 0.06);
+  padding: 2px 0;
 }
 
 .set-arc-svg-wrap svg {
   display: block;
-  width: 100%;
-  min-width: 520px;
-  height: 76px;
+  height: 96px;
 }
 
 /* Beatgrid 4x Zoom & Metronome */

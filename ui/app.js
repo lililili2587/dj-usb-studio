@@ -397,52 +397,83 @@
       metaEl.textContent = `SET ARC · ${playable.length} 首 · 约 ${mins} 分钟 · ${minBpm.toFixed(0)}–${maxBpm.toFixed(0)} BPM · 平顺度 ${smoothPct}%${lockTxt}`;
     }
 
-    const W = Math.max(600, playable.length * 56);
-    const H = 76;
-    const padX = 24;
+    // Render at exact 1:1 native CSS pixel aspect ratio (ZERO horizontal stretching of circles or text!)
+    const wrapW = Math.round(wrap.clientWidth || 780);
+    const W = Math.max(wrapW, playable.length * 76, 520);
+    const H = 96;
+    const padX = 34;
     const plotW = W - padX * 2;
     const stepX = playable.length > 1 ? plotW / (playable.length - 1) : 0;
 
     const pts = playable.map((t, i) => {
       const x = padX + i * stepX;
       const bpm = Number(t.bpm) || 124;
-      const y = 50 - ((bpm - minBpm) / bpmSpan) * 32; // y in [18..50]
-      const eH = Math.max(6, Math.min(26, (Number(t.energy) || 3) * 5));
+      const y = 62 - ((bpm - minBpm) / bpmSpan) * 38; // y in [24..62]
+      const eH = Math.max(8, Math.min(34, (Number(t.energy) || 3) * 6.5));
       return { x, y, eH, t, i };
     });
 
-    let svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;
-    // Subtle energy bars behind BPM curve
+    const areaPath = pts.length >= 2
+      ? `M ${pts[0].x.toFixed(1)} 72 ` + pts.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') + ` L ${pts[pts.length - 1].x.toFixed(1)} 72 Z`
+      : '';
+
+    let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">`;
+    svg += `<defs>
+      <linearGradient id="arcAreaGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#3cd3fe" stop-opacity="0.16" />
+        <stop offset="100%" stop-color="#3cd3fe" stop-opacity="0.0" />
+      </linearGradient>
+      <linearGradient id="arcBarGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#3cd3fe" stop-opacity="0.26" />
+        <stop offset="100%" stop-color="#3cd3fe" stop-opacity="0.05" />
+      </linearGradient>
+    </defs>`;
+
+    // Subtle crisp horizontal guide lines (Apple Chart style)
+    [24, 43, 62].forEach((gy) => {
+      svg += `<line x1="12" y1="${gy}" x2="${W - 12}" y2="${gy}" stroke="rgba(235,235,245,0.07)" stroke-width="1" stroke-dasharray="2 4" />`;
+    });
+    svg += `<line x1="12" y1="72" x2="${W - 12}" y2="72" stroke="rgba(235,235,245,0.1)" stroke-width="1" />`;
+
+    // Soft area fill under BPM curve
+    if (areaPath) {
+      svg += `<path d="${areaPath}" fill="url(#arcAreaGrad)" />`;
+    }
+
+    // Crisp rounded energy bars behind each track node
     pts.forEach((p) => {
-      svg += `<rect x="${(p.x - 7).toFixed(1)}" y="${(64 - p.eH).toFixed(1)}" width="14" height="${p.eH.toFixed(1)}" rx="2" fill="rgba(56,189,248,0.12)" />`;
+      const barY = 72 - p.eH;
+      svg += `<rect x="${(p.x - 10).toFixed(1)}" y="${barY.toFixed(1)}" width="20" height="${p.eH.toFixed(1)}" rx="4" fill="url(#arcBarGrad)" />`;
+      svg += `<rect x="${(p.x - 10).toFixed(1)}" y="${barY.toFixed(1)}" width="20" height="2" rx="1" fill="rgba(60,211,254,0.45)" />`;
     });
 
     // Colored transition segments (clickable to audition A->B)
     transMeta.forEach((tm, idx) => {
       const p1 = pts[idx];
       const p2 = pts[idx + 1];
-      const stroke = tm.status === 'ok' ? '#2dd4bf' : tm.status === 'warn' ? '#f59e0b' : '#f43f5e';
-      const dash = tm.status === 'jump' ? 'stroke-dasharray="4 3"' : '';
+      const stroke = tm.status === 'ok' ? '#00dac3' : tm.status === 'warn' ? '#ff9f0a' : '#ff4245';
+      const dash = tm.status === 'jump' ? 'stroke-dasharray="5 4"' : '';
       const midX = (p1.x + p2.x) / 2;
       const midY = (p1.y + p2.y) / 2;
       const tip = `#${idx + 1} ${tm.a.title} (${tm.a.bpm ? Number(tm.a.bpm).toFixed(0) : '--'}/${tm.a.camelot || '--'}) → #${idx + 2} ${tm.b.title} (${tm.b.bpm ? Number(tm.b.bpm).toFixed(0) : '--'}/${tm.b.camelot || '--'})`;
       svg += `<g class="arc-trans-hit" data-arc-a="${escapeHtml(tm.a.id)}" data-arc-b="${escapeHtml(tm.b.id)}" style="cursor:pointer;">`;
       svg += `<title>点击试听衔接：${escapeHtml(tip)}</title>`;
-      svg += `<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="transparent" stroke-width="14" />`;
-      svg += `<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="${stroke}" stroke-width="2.2" ${dash} />`;
+      svg += `<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="transparent" stroke-width="18" />`;
+      svg += `<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="${stroke}" stroke-width="2.4" stroke-linecap="round" ${dash} />`;
       if (tm.status !== 'ok') {
-        svg += `<circle cx="${midX.toFixed(1)}" cy="${midY.toFixed(1)}" r="3.4" fill="${stroke}" />`;
+        svg += `<circle cx="${midX.toFixed(1)}" cy="${midY.toFixed(1)}" r="4" fill="#09090b" stroke="${stroke}" stroke-width="2" />`;
       }
       svg += `</g>`;
     });
 
-    // Track nodes + order/BPM labels
+    // Crisp 1:1 circular track nodes + unstretched SF Pro labels (BPM top, # + Camelot bottom)
     pts.forEach((p) => {
+      const cam = p.t.camelot ? ` · ${p.t.camelot}` : '';
       svg += `<g class="arc-node-hit" data-arc-track="${escapeHtml(p.t.id)}" style="cursor:pointer;">`;
-      svg += `<title>#${p.i + 1} ${escapeHtml(p.t.artist)} - ${escapeHtml(p.t.title)} (${p.t.bpm ? Number(p.t.bpm).toFixed(1) : '--'} BPM · ${escapeHtml(p.t.camelot || '--')})</title>`;
-      svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="#0f1116" stroke="#38bdf8" stroke-width="1.8" />`;
-      svg += `<text x="${p.x.toFixed(1)}" y="${(p.y - 7).toFixed(1)}" text-anchor="middle" fill="#9ca3af" font-size="8.5" font-weight="700">${p.t.bpm ? Math.round(p.t.bpm) : ''}</text>`;
-      svg += `<text x="${p.x.toFixed(1)}" y="73" text-anchor="middle" fill="#6b7280" font-size="8.5" font-weight="700">${String(p.i + 1).padStart(2, '0')}</text>`;
+      svg += `<title>#${p.i + 1} ${escapeHtml(p.t.artist)} - ${escapeHtml(p.t.title)} (${p.t.bpm ? Number(p.t.bpm).toFixed(1) : '--'} BPM · ${escapeHtml(p.t.camelot || '--')} · E${p.t.energy || 3})</title>`;
+      svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.8" fill="#09090b" stroke="#3cd3fe" stroke-width="2.2" />`;
+      svg += `<text x="${p.x.toFixed(1)}" y="${(p.y - 9).toFixed(1)}" text-anchor="middle" fill="rgba(255,255,255,0.88)" font-size="11" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, sans-serif">${p.t.bpm ? Math.round(p.t.bpm) : ''}</text>`;
+      svg += `<text x="${p.x.toFixed(1)}" y="88" text-anchor="middle" fill="rgba(235,235,245,0.55)" font-size="10.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, sans-serif">${String(p.i + 1).padStart(2, '0')}${escapeHtml(cam)}</text>`;
       svg += `</g>`;
     });
 
@@ -2677,13 +2708,14 @@
     }
   });
 
-  // Keep Retina HiDPI waveforms razor-sharp on window resize / browser zoom
+  // Keep Retina HiDPI waveforms & 1:1 Set Arc SVG razor-sharp on window resize / browser zoom
   let _resizeWfTimer = null;
   window.addEventListener('resize', () => {
     clearTimeout(_resizeWfTimer);
     _resizeWfTimer = setTimeout(() => {
       if (mixer.decks.a.track) mixer._renderDeckFull('a');
       if (mixer.decks.b.track) mixer._renderDeckFull('b');
+      renderSetArc(getVisibleTracks());
       document.querySelectorAll('.card-wf-canvas').forEach((cv) => {
         const tr = state.tracks.find((x) => x.id === cv.getAttribute('data-wf-id'));
         if (tr) {
