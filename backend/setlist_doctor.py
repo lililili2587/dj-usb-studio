@@ -74,6 +74,83 @@ def _best_bpm_match(bpm_a: float, bpm_b: float) -> Dict[str, Any]:
     }
 
 
+def evaluate_target_bpm_fit(raw_bpm: float, target_bpm: float, tolerance_pct: float = 8.0) -> Dict[str, Any]:
+    """Evaluate how cleanly a track can be pitched up/down to a locked Target Set BPM."""
+    b = float(raw_bpm or 0.0)
+    t = float(target_bpm or 0.0)
+    tol = max(3.0, min(12.0, float(tolerance_pct or 8.0)))
+    if b < 45.0 or t < 45.0:
+        return {
+            "raw_bpm": b,
+            "target_bpm": t,
+            "effective_rate": 1.0,
+            "pct_shift": 0.0,
+            "mode": "direct",
+            "zone": "green",
+            "fits": True,
+        }
+    cands = [
+        ("direct", t / b),
+        ("double", t / (b * 2.0)),
+        ("half", t / (b * 0.5)),
+    ]
+    cands.sort(key=lambda x: abs(x[1] - 1.0))
+    mode, ratio = cands[0]
+    pct = round((ratio - 1.0) * 100.0, 2)
+    abs_pct = abs(pct)
+    zone = "green" if abs_pct <= 4.0 else ("amber" if abs_pct <= tol else "red")
+    return {
+        "raw_bpm": round(b, 2),
+        "target_bpm": round(t, 1),
+        "effective_rate": round(max(0.88, min(1.12, ratio)), 5),
+        "pct_shift": pct,
+        "mode": mode,
+        "zone": zone,
+        "fits": abs_pct <= tol,
+    }
+
+
+def compute_optimal_target_bpm(tracks: List[Dict[str, Any]], tolerance_pct: float = 8.0) -> float:
+    """Find the single Target Set BPM (in 0.5 BPM steps) that locks the most tracks with minimal average pitch stretch."""
+    bpms = [float(t.get("bpm") or 0.0) for t in tracks if t.get("file_path") and float(t.get("bpm") or 0.0) >= 45.0]
+    if not bpms:
+        return 128.0
+    if len(bpms) == 1:
+        return round(bpms[0] * 2.0) / 2.0
+
+    # Build candidate BPM grid around each track's raw BPM + median
+    cands = set()
+    for b in bpms:
+        base = round(b * 2.0) / 2.0
+        for off in (-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0):
+            v = base + off
+            if 75.0 <= v <= 185.0:
+                cands.add(v)
+    med = round(statistics.median(bpms) * 2.0) / 2.0
+    if 75.0 <= med <= 185.0:
+        cands.add(med)
+
+    best_bpm = med if 75.0 <= med <= 185.0 else 128.0
+    best_score = -1e9
+    for cand in sorted(cands):
+        fit_cnt = 0
+        green_cnt = 0
+        stretch_sum = 0.0
+        for b in bpms:
+            f = evaluate_target_bpm_fit(b, cand, tolerance_pct)
+            if f["fits"]:
+                fit_cnt += 1
+                stretch_sum += abs(f["pct_shift"])
+                if f["zone"] == "green":
+                    green_cnt += 1
+        # Prioritize maximum track coverage, then green-zone count, then smallest average pitch stretch
+        sc = fit_cnt * 100.0 + green_cnt * 14.0 - stretch_sum * 1.8 - abs(cand - med) * 0.25
+        if sc > best_score:
+            best_score = sc
+            best_bpm = cand
+    return round(float(best_bpm), 1)
+
+
 def _norm_key(title: str, artist: str) -> str:
     s = f"{artist or ''} {title or ''}".lower()
     s = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", s)
@@ -113,9 +190,74 @@ def _detect_octave_suspects(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]
     return suspects
 
 
-def _sequence_tracks(tracks: List[Dict[str, Any]], curve: str = "warmup") -> List[Dict[str, Any]]:
+def _sequence_tracks(
+    tracks: List[Dict[str, Any]],
+    curve: str = "warmup",
+    target_bpm: Optional[float] = None,
+    tolerance_pct: float = 8.0,
+) -> List[Dict[str, Any]]:
     if len(tracks) <= 2:
         return list(tracks)
+
+    # 5th Club Mode: Constant Set BPM Lock — all tracks within +/-tolerance_pct of target_bpm
+    # share one locked dancefloor tempo, freeing sequencing to focus on Camelot harmony + energy arc!
+    if curve == "constant_bpm":
+        anchor = float(target_bpm) if (target_bpm and float(target_bpm) >= 50.0) else compute_optimal_target_bpm(tracks, tolerance_pct)
+        in_pool: List[Dict[str, Any]] = []
+        outliers: List[Dict[str, Any]] = []
+        for t in tracks:
+            f = evaluate_target_bpm_fit(float(t.get("bpm") or 0.0), anchor, tolerance_pct)
+            if f["fits"]:
+                in_pool.append(t)
+            else:
+                outliers.append(t)
+
+        def _order_locked_group(group: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            if len(group) <= 2:
+                return list(group)
+            pool = list(group)
+            pool.sort(key=lambda t: (int(t.get("energy") or 3), abs(evaluate_target_bpm_fit(float(t.get("bpm") or anchor), anchor, tolerance_pct)["pct_shift"])))
+            out = [pool.pop(0)]
+            total = len(group)
+            while pool:
+                prev = out[-1]
+                pos_frac = len(out) / max(1, total - 1)
+                target_e = 1.8 + pos_frac * 3.0
+                pa = _parse_camelot(prev.get("camelot", ""))
+                best_i = 0
+                best_s = -1e9
+                for i, cand in enumerate(pool):
+                    s = 0.0
+                    pb = _parse_camelot(cand.get("camelot", ""))
+                    if pa and pb:
+                        cw = (pb[0] - pa[0]) % 12
+                        dist = min(cw, (pa[0] - pb[0]) % 12)
+                        if dist == 0 and pa[1] == pb[1]:
+                            s += 62.0
+                        elif dist == 0 and pa[1] != pb[1]:
+                            s += 56.0
+                        elif dist == 1 and pa[1] == pb[1]:
+                            s += 50.0
+                        elif cw == 2 and pa[1] == pb[1]:
+                            s += 30.0
+                        else:
+                            s -= dist * 9.0
+                    # Prefer smooth energy climb + minimal pitch stretch tie-breaker
+                    s += 14.0 - abs(float(cand.get("energy") or 3) - target_e) * 4.8
+                    fit = evaluate_target_bpm_fit(float(cand.get("bpm") or anchor), anchor, tolerance_pct)
+                    s -= abs(fit["pct_shift"]) * 0.9
+                    if prev.get("edm_style") and prev.get("edm_style") == cand.get("edm_style"):
+                        s += 8.0
+                    if s > best_s:
+                        best_s = s
+                        best_i = i
+                out.append(pool.pop(best_i))
+            return out
+
+        ordered_main = _order_locked_group(in_pool)
+        outliers.sort(key=lambda t: float(t.get("bpm") or 0.0))
+        return ordered_main + outliers
+
     pool = list(tracks)
     n = len(pool)
 
@@ -195,7 +337,11 @@ def _sequence_tracks(tracks: List[Dict[str, Any]], curve: str = "warmup") -> Lis
     return ordered
 
 
-def _score_setlist_core(tracks: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _score_setlist_core(
+    tracks: List[Dict[str, Any]],
+    target_bpm: Optional[float] = None,
+    tolerance_pct: float = 8.0,
+) -> Dict[str, Any]:
     playable = [t for t in tracks if t.get("file_path")]
     n_total = len(tracks)
     n_play = len(playable)
@@ -229,6 +375,8 @@ def _score_setlist_core(tracks: List[Dict[str, Any]]) -> Dict[str, Any]:
     rough_bpms = 0
     style_jumps = 0
     known_key_pairs = 0
+    use_locked = bool(target_bpm and float(target_bpm) >= 50.0)
+    t_bpm = float(target_bpm or 0.0)
 
     for i in range(n_pairs):
         a = playable[i]
@@ -237,17 +385,32 @@ def _score_setlist_core(tracks: List[Dict[str, Any]]) -> Dict[str, Any]:
             known_key_pairs += 1
             if not _camelot_compatible(a["camelot"], b["camelot"]):
                 clashes += 1
-        bm = _best_bpm_match(a.get("bpm", 0), b.get("bpm", 0))
-        if not bm["can_beatmatch"]:
-            cliffs += 1
-        elif not bm["smooth"]:
-            rough_bpms += 1
+
+        if use_locked:
+            fa = evaluate_target_bpm_fit(a.get("bpm", 0), t_bpm, tolerance_pct)
+            fb = evaluate_target_bpm_fit(b.get("bpm", 0), t_bpm, tolerance_pct)
+            if fa["fits"] and fb["fits"]:
+                # Both tracks are locked to the exact same Target Set BPM!
+                if fa["zone"] == "amber" or fb["zone"] == "amber":
+                    rough_bpms += 0.25
+            else:
+                bm = _best_bpm_match(a.get("bpm", 0), b.get("bpm", 0))
+                if not bm["can_beatmatch"]:
+                    cliffs += 1
+                elif not bm["smooth"]:
+                    rough_bpms += 1
+        else:
+            bm = _best_bpm_match(a.get("bpm", 0), b.get("bpm", 0))
+            if not bm["can_beatmatch"]:
+                cliffs += 1
+            elif not bm["smooth"]:
+                rough_bpms += 1
 
         sa = a.get("edm_style") or ""
         sb = b.get("edm_style") or ""
         if sa and sb and sa != sb:
-            # Flag extreme style chasms (e.g. house/darkwave directly into dnb/bass_trap without beatmatch)
-            if {sa, sb} & {"dnb"} and not bm["can_beatmatch"]:
+            bm_check = _best_bpm_match(a.get("bpm", 0), b.get("bpm", 0))
+            if {sa, sb} & {"dnb"} and not bm_check["can_beatmatch"]:
                 style_jumps += 1
 
     # 1. Harmony score
@@ -336,12 +499,72 @@ def _score_setlist_core(tracks: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
-def diagnose_setlist(tracks: List[Dict[str, Any]], curve: str = "auto") -> Dict[str, Any]:
-    """Run a comprehensive DJ Setlist Doctor diagnosis + Before/After optimization preview."""
+def diagnose_setlist(
+    tracks: List[Dict[str, Any]],
+    curve: str = "auto",
+    target_bpm: Optional[float] = None,
+    tolerance_pct: float = 8.0,
+) -> Dict[str, Any]:
+    """Run a comprehensive DJ Setlist Doctor diagnosis + Target BPM Lock analysis + Before/After optimization preview."""
     playable = [t for t in tracks if t.get("file_path")]
-    core = _score_setlist_core(tracks)
+    tol = max(3.0, min(12.0, float(tolerance_pct or 8.0)))
+    auto_best_bpm = compute_optimal_target_bpm(playable, tol)
+    active_target_bpm = float(target_bpm) if (target_bpm and float(target_bpm) >= 50.0) else (auto_best_bpm if curve == "constant_bpm" else None)
+
+    core = _score_setlist_core(tracks, target_bpm=active_target_bpm, tolerance_pct=tol)
     issues: List[Dict[str, Any]] = []
     bridge_suggestions: List[Dict[str, Any]] = []
+
+    # Target Set BPM Coverage Analysis (always calculated so DJ can see how cleanly their set locks to one BPM!)
+    eval_bpm = active_target_bpm or auto_best_bpm
+    tracks_fit: Dict[str, Dict[str, Any]] = {}
+    green_cnt = 0
+    amber_down_cnt = 0
+    amber_up_cnt = 0
+    outlier_tracks: List[Tuple[int, Dict[str, Any], Dict[str, Any]]] = []
+    for idx_f, t in enumerate(playable):
+        fit = evaluate_target_bpm_fit(float(t.get("bpm") or 0.0), eval_bpm, tol)
+        tracks_fit[t["id"]] = fit
+        if fit["zone"] == "green":
+            green_cnt += 1
+        elif fit["zone"] == "amber":
+            if fit["pct_shift"] < 0:
+                amber_down_cnt += 1
+            else:
+                amber_up_cnt += 1
+        else:
+            outlier_tracks.append((idx_f, t, fit))
+
+    in_pool_cnt = green_cnt + amber_down_cnt + amber_up_cnt
+    coverage_pct = int(round((in_pool_cnt / max(1, len(playable))) * 100)) if playable else 0
+    target_bpm_analysis = {
+        "locked": bool(active_target_bpm),
+        "target_bpm": round(eval_bpm, 1),
+        "auto_recommended_bpm": round(auto_best_bpm, 1),
+        "tolerance_pct": tol,
+        "in_pool_count": in_pool_cnt,
+        "green_count": green_cnt,
+        "amber_pitchdown_count": amber_down_cnt,
+        "amber_pitchup_count": amber_up_cnt,
+        "outlier_count": len(outlier_tracks),
+        "coverage_pct": coverage_pct,
+        "tracks_fit": tracks_fit,
+    }
+
+    if active_target_bpm and outlier_tracks:
+        for idx_o, tr_o, fit_o in outlier_tracks:
+            issues.append({
+                "id": f"outlier-{tr_o['id']}",
+                "category": "bpm",
+                "severity": "warning",
+                "title_zh": f"超出主速度 {eval_bpm:.1f} BPM 舒适区：#{idx_o + 1} {tr_o.get('title')} ({float(tr_o.get('bpm') or 0):.1f} BPM)",
+                "detail_zh": f"需变速 {fit_o['pct_shift']:+.1f}%（超出 ±{tol:.0f}% 恒速容差），强行拉速会影响音质。",
+                "fix_hint_zh": "使用「恒速锁拍流」重排会自动把它归到压轴变速段，或替换为接近主速度的曲目。",
+                "track_indices": [idx_o],
+                "track_a_id": tr_o["id"],
+                "fix_action": "reorder",
+                "fix_params": {"curve": "constant_bpm"},
+            })
 
     # 1. Duplicate track detection
     seen: Dict[str, int] = {}
@@ -407,9 +630,10 @@ def diagnose_setlist(tracks: List[Dict[str, Any]], curve: str = "auto") -> Dict[
         a = playable[i]
         b = playable[i + 1]
         bm = _best_bpm_match(a.get("bpm", 0), b.get("bpm", 0))
+        both_locked_ok = bool(active_target_bpm and tracks_fit.get(a["id"], {}).get("fits") and tracks_fit.get(b["id"], {}).get("fits"))
         key_ok = _camelot_compatible(a.get("camelot", ""), b.get("camelot", ""))
 
-        if not bm["can_beatmatch"]:
+        if not both_locked_ok and not bm["can_beatmatch"]:
             bpm_a = float(a.get("bpm") or 124.0)
             bpm_b = float(b.get("bpm") or 124.0)
             mid_lo = round(min(bpm_a, bpm_b) + abs(bpm_b - bpm_a) * 0.35)
@@ -538,7 +762,7 @@ def diagnose_setlist(tracks: List[Dict[str, Any]], curve: str = "auto") -> Dict[
 
     # 7. Simulate optimal re-order & compute exact Before -> After score preview
     dark_cnt = sum(1 for t in playable if t.get("edm_style") == "darkwave")
-    candidate_curves = ["warmup", "peak_wave", "harmonic_dark", "bpm_smooth"] if curve == "auto" else [curve]
+    candidate_curves = ["constant_bpm", "warmup", "peak_wave", "harmonic_dark", "bpm_smooth"] if curve == "auto" else [curve]
 
     # Build virtual post-fix playable tracks (deduped + octave-fixed + cues filled) for accurate After score
     dup_set = set(duplicate_ids)
@@ -554,16 +778,17 @@ def diagnose_setlist(tracks: List[Dict[str, Any]], curve: str = "auto") -> Dict[
             tc["cues"] = [{"hot_cue": 1, "time_ms": 0}, {"hot_cue": 4, "time_ms": 60000}]
         sim_base.append(tc)
 
-    best_curve = "harmonic_dark" if (curve == "auto" and playable and dark_cnt / len(playable) >= 0.4) else (candidate_curves[0])
-    best_ordered = _sequence_tracks(sim_base, best_curve)
-    best_after = _score_setlist_core(best_ordered)
+    best_curve = "constant_bpm" if active_target_bpm else ("harmonic_dark" if (curve == "auto" and playable and dark_cnt / len(playable) >= 0.4) else candidate_curves[0])
+    best_ordered = _sequence_tracks(sim_base, best_curve, target_bpm=eval_bpm, tolerance_pct=tol)
+    best_after = _score_setlist_core(best_ordered, target_bpm=eval_bpm if best_curve == "constant_bpm" else active_target_bpm, tolerance_pct=tol)
 
     if curve == "auto" and len(sim_base) >= 3:
         for cv in candidate_curves:
-            cand_ord = _sequence_tracks(sim_base, cv)
-            cand_sc = _score_setlist_core(cand_ord)
+            cand_ord = _sequence_tracks(sim_base, cv, target_bpm=eval_bpm, tolerance_pct=tol)
+            cand_sc = _score_setlist_core(cand_ord, target_bpm=eval_bpm if cv == "constant_bpm" else active_target_bpm, tolerance_pct=tol)
             bias = 2 if (cv == "harmonic_dark" and dark_cnt / max(1, len(playable)) >= 0.4) else 0
-            if cand_sc["overall"] + bias > best_after["overall"] + (2 if best_curve == "harmonic_dark" and dark_cnt / max(1, len(playable)) >= 0.4 else 0):
+            best_bias = 2 if (best_curve == "harmonic_dark" and dark_cnt / max(1, len(playable)) >= 0.4) else 0
+            if cand_sc["overall"] + bias > best_after["overall"] + best_bias:
                 best_curve = cv
                 best_ordered = cand_ord
                 best_after = cand_sc
@@ -591,6 +816,7 @@ def diagnose_setlist(tracks: List[Dict[str, Any]], curve: str = "auto") -> Dict[
         "subscores": core["subscores"],
         "issues": issues,
         "bridge_suggestions": bridge_suggestions,
+        "target_bpm_analysis": target_bpm_analysis,
         "preview": {
             "recommended_curve": best_curve,
             "before_score": core["overall"],

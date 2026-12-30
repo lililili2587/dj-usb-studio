@@ -1001,11 +1001,23 @@ def _build_keyframes_and_steps(
     return kfs, steps, tip, "match_b_then_restore"
 
 
+def _best_rate_to_target(raw_bpm: float, target_bpm: float) -> Tuple[float, float, str, bool]:
+    b = max(45.0, float(raw_bpm or 124.0))
+    t = max(45.0, float(target_bpm))
+    cands = [("direct", t / b), ("double", t / (b * 2.0)), ("half", t / (b * 0.5))]
+    cands.sort(key=lambda x: abs(x[1] - 1.0))
+    mode, ratio = cands[0]
+    pct = round((ratio - 1.0) * 100.0, 2)
+    fits = 0.90 <= ratio <= 1.10
+    return round(max(0.90, min(1.10, ratio)), 5), pct, mode, fits
+
+
 def build_mix_plan(
     track_a: Dict[str, Any],
     track_b: Dict[str, Any],
     style_override: str = "auto",
     technique_override: str = "auto",
+    target_bpm: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Compute a complete, bar-locked, Drop-aware DJ transition blueprint for Track A -> Track B."""
     style_a, dp_a = infer_style_and_drop_from_track(track_a)
@@ -1015,6 +1027,31 @@ def build_mix_plan(
     tech_req = LEGACY_TECHNIQUE_ALIASES.get(technique_override, technique_override)
 
     bpm_sync = _evaluate_bpm_sync(track_a.get("bpm") or 124.0, track_b.get("bpm") or 124.0)
+    locked_target_bpm: Optional[float] = None
+    rate_a = 1.0
+    if target_bpm and float(target_bpm) >= 50.0:
+        tb = round(float(target_bpm), 1)
+        ra, pa, _ma, fits_a = _best_rate_to_target(bpm_sync["bpm_a"], tb)
+        rb, pb, mb, fits_b = _best_rate_to_target(bpm_sync["bpm_b"], tb)
+        if fits_a and fits_b:
+            locked_target_bpm = tb
+            rate_a = ra
+            bpm_sync["locked_target_bpm"] = tb
+            bpm_sync["target_rate_a"] = ra
+            bpm_sync["target_rate_b"] = rb
+            bpm_sync["target_rate_a_ramp"] = ra
+            bpm_sync["pct_diff"] = pb
+            bpm_sync["can_beatmatch"] = True
+            if mb == "double":
+                bpm_sync["sync_mode"] = "double_b"
+            elif mb == "half":
+                bpm_sync["sync_mode"] = "half_b"
+            else:
+                bpm_sync["sync_mode"] = "direct"
+            a_lbl = f"降 {pa:.1f}%" if pa < -0.15 else (f"升 +{pa:.1f}%" if pa > 0.15 else "原速")
+            b_lbl = f"降 {pb:.1f}%" if pb < -0.15 else (f"升 +{pb:.1f}%" if pb > 0.15 else "原速")
+            bpm_sync["desc_zh"] = f"🔒 恒速锁拍 {tb:.1f} BPM（A {a_lbl} · B {b_lbl}，开 Master Tempo）"
+
     harmony = _evaluate_harmony(track_a.get("camelot") or "", track_b.get("camelot") or "")
 
     rec_tech, rec_reason = _pick_auto_technique(style_a, style_b, dp_a, dp_b, bpm_sync, harmony)
@@ -1212,8 +1249,11 @@ def build_mix_plan(
     keyframes, coach_steps, xdj_rx3_tip, tempo_mode = _build_keyframes_and_steps(
         active_tech, transition_bars, harmony, bpm_sync, anchor_a_label, anchor_b_label
     )
+    if locked_target_bpm:
+        tempo_mode = "locked_target"
 
-    echo_delay_sec = round(min(1.2, max(0.12, (60.0 / max(50.0, bpm_a)) * 0.75)), 4)
+    eff_bpm_clock = locked_target_bpm if locked_target_bpm else bpm_a
+    echo_delay_sec = round(min(1.2, max(0.12, (60.0 / max(50.0, eff_bpm_clock)) * 0.75)), 4)
     grouped_techs = get_techniques_by_style()
 
     return {
@@ -1226,12 +1266,13 @@ def build_mix_plan(
         "active_technique": active_tech,
         "technique_info": tech_meta,
         "tempo_mode": tempo_mode,
+        "locked_target_bpm": locked_target_bpm,
         "reason_zh": rec_reason,
         "bpm_sync": bpm_sync,
         "harmony": harmony,
-        "bar_duration_ms": round(bar_ms_a, 2),
+        "bar_duration_ms": round(bar_ms_a / max(0.5, rate_a), 2),
         "transition_bars": transition_bars,
-        "transition_duration_ms": int(round(trans_wall_ms)),
+        "transition_duration_ms": int(round(trans_wall_ms / max(0.5, rate_a))),
         "lead_in_bars": lead_in_bars,
         "echo_delay_sec": echo_delay_sec,
         "deck_a": {
@@ -1244,6 +1285,7 @@ def build_mix_plan(
             "mix_end_ms": mix_end_a_ms,
             "start_bar": bar_a,
             "anchor_label": anchor_a_label,
+            "target_rate": rate_a,
             "target_rate_ramp": bpm_sync["target_rate_a_ramp"],
             "drop_ms": drop_a_main["start_ms"] if drop_a_main else None,
             "drop_count": dp_a.get("drop_count", 0),

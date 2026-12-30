@@ -571,14 +571,42 @@
       }
     }
 
+    _computeLockedRate(rawBpm, targetBpm) {
+      const b = Number(rawBpm) || 0;
+      const t = Number(targetBpm) || 0;
+      if (b < 45 || t < 45) return { rate: 1.0, fits: false, pct: 0 };
+      const cands = [t / b, t / (b * 2), t / (b * 0.5)].sort((x, y) => Math.abs(x - 1) - Math.abs(y - 1));
+      const ratio = cands[0];
+      const pct = Number(((ratio - 1) * 100).toFixed(2));
+      const fits = ratio >= 0.90 && ratio <= 1.10;
+      return { rate: Math.max(0.90, Math.min(1.10, ratio)), fits, pct };
+    }
+
+    applyTargetBpmToLoadedDecks(targetBpm) {
+      ['a', 'b'].forEach((key) => {
+        const d = this.decks[key];
+        if (!d.track) return;
+        if (targetBpm && Number(targetBpm) >= 50) {
+          const fit = this._computeLockedRate(d.track.bpm, targetBpm);
+          if (fit.fits) {
+            this._setPitch(key, fit.rate, { forceAudio: true, badgeText: '恒速' });
+          } else {
+            this._setPitch(key, 1.0, { forceAudio: true, badgeText: '超速' });
+          }
+        } else {
+          this._setPitch(key, 1.0, { forceAudio: true, badgeText: '' });
+        }
+      });
+    }
+
     _setPitch(key, rate, { riding = false, badgeText = '', uiOnly = false, forceAudio = false } = {}) {
-      // WebKit-safe pitch control:
+      // WebKit-safe pitch control (±10% Pioneer XDJ-RX3 range):
       // - UI slider/readout always updates at 60fps for crisp DJ hand-riding feedback.
       // - Writing `audio.playbackRate` is skipped when `uiOnly=true` (paused lead-in) and
       //   throttled (>=220ms & >=0.004 delta) during playback unless `forceAudio=true` so
       //   macOS WebKit's AVFoundation time-stretcher NEVER flushes or mutes Deck B!
       const d = this.decks[key];
-      const r = Math.max(0.92, Math.min(1.08, Number(rate) || 1.0));
+      const r = Math.max(0.90, Math.min(1.10, Number(rate) || 1.0));
       d.rate = r;
 
       if (!uiOnly) {
@@ -757,6 +785,14 @@
       if (seekSec > 0) {
         await this._seekAndReady(key, seekSec);
       }
+      // If Target Set BPM Lock is active, immediately dial this track to the locked club tempo!
+      const lockedTargetBpm = this.callbacks.getTargetBpm ? this.callbacks.getTargetBpm() : null;
+      if (lockedTargetBpm && Number(lockedTargetBpm) >= 50 && track.bpm) {
+        const fit = this._computeLockedRate(track.bpm, lockedTargetBpm);
+        if (fit.fits) {
+          this._setPitch(key, fit.rate, { forceAudio: true, badgeText: '恒速' });
+        }
+      }
       this._renderDeckFull(key);
       if (autoPlay) {
         this._setChannelFader(key, 1.0, false);
@@ -776,6 +812,7 @@
     }
 
     async fetchMixPlan(trackA, trackB, { style = 'auto', technique = 'auto' } = {}) {
+      const targetBpm = this.callbacks.getTargetBpm ? this.callbacks.getTargetBpm() : null;
       const res = await fetch('/api/mix/plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -783,7 +820,8 @@
           track_a_id: trackA.id,
           track_b_id: trackB.id,
           style,
-          technique
+          technique,
+          target_bpm: targetBpm && Number(targetBpm) >= 50 ? Number(targetBpm) : null
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -863,14 +901,15 @@
       const bassSwapOpt = Boolean(document.getElementById('opt-bass-swap')?.checked ?? true);
       const bpmSyncOpt = Boolean(document.getElementById('opt-bpm-sync')?.checked ?? true);
       const tempoMode = mixPlan.tempo_mode || 'match_b_then_restore';
+      const targetRateA = (bpmSyncOpt && tempoMode === 'locked_target') ? (Number(mixPlan.deck_a.target_rate) || 1.0) : 1.0;
       const targetRateB = (bpmSyncOpt && tempoMode !== 'natural') ? (Number(mixPlan.deck_b.target_rate) || 1.0) : 1.0;
-      const targetRateARamp = (bpmSyncOpt && tempoMode === 'dual_ramp') ? (Number(mixPlan.deck_a.target_rate_ramp) || 1.0) : 1.0;
+      const targetRateARamp = (bpmSyncOpt && tempoMode === 'dual_ramp') ? (Number(mixPlan.deck_a.target_rate_ramp) || 1.0) : targetRateA;
 
       // Traditional vertical-fader start posture: CH1 = 100%, CH2 = 0%, Crossfader = CENTER (0.5)
       this.xfader = 0.5;
       this._setChannelFader('a', 1.0, false);
       this._setChannelFader('b', 0.0, false);
-      this._setPitch('a', 1.0, { forceAudio: true });
+      this._setPitch('a', targetRateA, { forceAudio: true, badgeText: tempoMode === 'locked_target' ? '恒速' : '' });
       // Set Deck B's target playbackRate ONCE while parked (before play) so WebKit initializes cleanly!
       this._setPitch('b', targetRateB, { forceAudio: true });
       // Visually reset B's UI slider to 1.0 so Lead-In shows the hand sliding it into sync smoothly
@@ -1064,7 +1103,12 @@
             this._setEq('b', 'high', 0);
             this._setFilter('b', 0);
             this._setEcho('b', 0);
-            this._setPitch('b', 1.0, { forceAudio: true });
+            // In Constant Set BPM Lock mode, KEEP Deck B locked at the target club BPM instead of snapping back!
+            if (st.tempoMode === 'locked_target') {
+              this._setPitch('b', st.targetRateB, { forceAudio: true, badgeText: '恒速' });
+            } else {
+              this._setPitch('b', 1.0, { forceAudio: true });
+            }
 
             // Guarantee Deck B stays playing cleanly after transition ends
             if (this.decks.b.audio.paused && !this.decks.b.audio.ended) {

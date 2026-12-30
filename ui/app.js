@@ -22,7 +22,10 @@
     techniquesByStyle: {},
     coachBrowseStyle: 'house',
     selectedTechnique: 'auto',
-    currentMixPlan: null
+    currentMixPlan: null,
+    targetBpmLocked: false,
+    targetBpm: 0,
+    targetBpmTolerance: 8
   };
 
   const STYLE_META_MAP = {
@@ -173,8 +176,102 @@
     return 0;
   }
 
+  function evaluateTargetBpmFitLocal(rawBpm, targetBpm, tol = 8) {
+    const b = Number(rawBpm) || 0;
+    const t = Number(targetBpm) || 0;
+    const tolerance = Math.max(3, Math.min(12, Number(tol) || 8));
+    if (b < 45 || t < 45) return { raw_bpm: b, target_bpm: t, pct_shift: 0, mode: 'direct', zone: 'green', fits: true };
+    const cands = [
+      { mode: 'direct', ratio: t / b },
+      { mode: 'double', ratio: t / (b * 2) },
+      { mode: 'half', ratio: t / (b * 0.5) }
+    ].sort((x, y) => Math.abs(x.ratio - 1) - Math.abs(y.ratio - 1));
+    const best = cands[0];
+    const pct = Number(((best.ratio - 1) * 100).toFixed(1));
+    const absPct = Math.abs(pct);
+    const zone = absPct <= 4.0 ? 'green' : (absPct <= tolerance ? 'amber' : 'red');
+    return { raw_bpm: b, target_bpm: t, pct_shift: pct, mode: best.mode, zone, fits: absPct <= tolerance };
+  }
+
+  function computeOptimalTargetBpmLocal(tracks, tol = 8) {
+    const bpms = (tracks || []).filter((t) => t.file_path && Number(t.bpm) >= 45).map((t) => Number(t.bpm));
+    if (!bpms.length) return 128.0;
+    if (bpms.length === 1) return Math.round(bpms[0] * 2) / 2;
+    const sorted = [...bpms].sort((a, b) => a - b);
+    const med = Math.round(sorted[Math.floor(sorted.length / 2)] * 2) / 2;
+    const cands = new Set([med]);
+    bpms.forEach((b) => {
+      const base = Math.round(b * 2) / 2;
+      [-3, -2, -1, 0, 1, 2, 3].forEach((off) => {
+        const v = base + off;
+        if (v >= 75 && v <= 185) cands.add(v);
+      });
+    });
+    let bestBpm = med, bestScore = -1e9;
+    cands.forEach((cand) => {
+      let fitCnt = 0, greenCnt = 0, stretch = 0;
+      bpms.forEach((b) => {
+        const f = evaluateTargetBpmFitLocal(b, cand, tol);
+        if (f.fits) {
+          fitCnt++;
+          stretch += Math.abs(f.pct_shift);
+          if (f.zone === 'green') greenCnt++;
+        }
+      });
+      const sc = fitCnt * 100 + greenCnt * 14 - stretch * 1.8 - Math.abs(cand - med) * 0.25;
+      if (sc > bestScore) { bestScore = sc; bestBpm = cand; }
+    });
+    return Number(bestBpm.toFixed(1));
+  }
+
   function smartSequenceTracks(tracks, preset = 'warmup') {
     if (tracks.length <= 2) return [...tracks];
+    if (preset === 'constant_bpm') {
+      const tol = state.targetBpmTolerance || 8;
+      const anchor = (state.targetBpmLocked && state.targetBpm >= 50) ? state.targetBpm : computeOptimalTargetBpmLocal(tracks, tol);
+      const inPool = [];
+      const outliers = [];
+      tracks.forEach((t) => {
+        const f = evaluateTargetBpmFitLocal(t.bpm, anchor, tol);
+        if (f.fits) inPool.push(t);
+        else outliers.push(t);
+      });
+      const orderPool = (group) => {
+        if (group.length <= 2) return [...group];
+        const p = [...group].sort((a, b) => (a.energy || 3) - (b.energy || 3) || Math.abs(evaluateTargetBpmFitLocal(a.bpm, anchor, tol).pct_shift) - Math.abs(evaluateTargetBpmFitLocal(b.bpm, anchor, tol).pct_shift));
+        const out = [p.shift()];
+        while (p.length) {
+          const prev = out[out.length - 1];
+          const pos = out.length / Math.max(1, group.length - 1);
+          const targetE = 1.8 + pos * 3.0;
+          const pa = parseCamelot(prev.camelot);
+          let bestI = 0, bestS = -1e9;
+          for (let i = 0; i < p.length; i++) {
+            const c = p[i];
+            let s = 0;
+            const pb = parseCamelot(c.camelot);
+            if (pa && pb) {
+              const cw = (pb.num - pa.num + 12) % 12;
+              const d = Math.min(cw, (pa.num - pb.num + 12) % 12);
+              if (d === 0 && pa.letter === pb.letter) s += 62;
+              else if (d === 0) s += 56;
+              else if (d === 1 && pa.letter === pb.letter) s += 50;
+              else if (cw === 2 && pa.letter === pb.letter) s += 30;
+              else s -= d * 9;
+            }
+            s += 14 - Math.abs((c.energy || 3) - targetE) * 4.8;
+            s -= Math.abs(evaluateTargetBpmFitLocal(c.bpm, anchor, tol).pct_shift) * 0.9;
+            if (prev.edm_style && prev.edm_style === c.edm_style) s += 8;
+            if (s > bestS) { bestS = s; bestI = i; }
+          }
+          out.push(p.splice(bestI, 1)[0]);
+        }
+        return out;
+      };
+      outliers.sort((a, b) => (a.bpm || 0) - (b.bpm || 0));
+      return [...orderPool(inPool), ...outliers];
+    }
+
     const pool = [...tracks];
     const n = pool.length;
 
@@ -276,13 +373,17 @@
     let okTransitions = 0;
     const totalTrans = playable.length - 1;
     const transMeta = [];
+    const lockedOn = state.targetBpmLocked && state.targetBpm >= 50;
     for (let i = 0; i < totalTrans; i++) {
       const a = playable[i];
       const b = playable[i + 1];
       const keyOk = !a.camelot || !b.camelot || camelotCompatible(a.camelot, b.camelot);
       const br = bestBpmRatio(a.bpm, b.bpm);
+      const lockedBothOk = lockedOn
+        && evaluateTargetBpmFitLocal(a.bpm, state.targetBpm, state.targetBpmTolerance).fits
+        && evaluateTargetBpmFitLocal(b.bpm, state.targetBpm, state.targetBpmTolerance).fits;
       let status = 'ok';
-      if (!br.canMatch) status = 'jump';
+      if (!lockedBothOk && !br.canMatch) status = 'jump';
       else if (!keyOk) status = 'warn';
       if (status === 'ok') okTransitions += 1;
       transMeta.push({ a, b, status, keyOk, br });
@@ -291,7 +392,8 @@
     const smoothPct = Math.round((okTransitions / Math.max(1, totalTrans)) * 100);
     const mins = Math.round(totalSec / 60);
     if (metaEl) {
-      metaEl.textContent = `SET ARC · ${playable.length} 首 · 约 ${mins} 分钟 · ${minBpm.toFixed(0)}–${maxBpm.toFixed(0)} BPM · 平顺度 ${smoothPct}%`;
+      const lockTxt = lockedOn ? ` · 🔒 恒速 ${state.targetBpm.toFixed(1)} BPM (±${state.targetBpmTolerance}%)` : '';
+      metaEl.textContent = `SET ARC · ${playable.length} 首 · 约 ${mins} 分钟 · ${minBpm.toFixed(0)}–${maxBpm.toFixed(0)} BPM · 平顺度 ${smoothPct}%${lockTxt}`;
     }
 
     const W = Math.max(600, playable.length * 56);
@@ -395,7 +497,12 @@
     try {
       report = await api('/api/setlist/diagnose', {
         method: 'POST',
-        body: JSON.stringify({ playlist_id: state.activePlaylistId, curve })
+        body: JSON.stringify({
+          playlist_id: state.activePlaylistId,
+          curve,
+          target_bpm: state.targetBpmLocked && state.targetBpm >= 50 ? state.targetBpm : null,
+          tolerance_pct: state.targetBpmTolerance || 8
+        })
       });
     } catch (err) {
       summaryEl.textContent = `诊断失败：${err.message}`;
@@ -464,6 +571,28 @@
       const missArt = Number(preview.missing_artwork_count || 0);
       enrichBtn.style.display = missArt > 0 ? 'inline-flex' : 'none';
       enrichBtn.textContent = `补全 ${missArt} 首缺失封面`;
+    }
+
+    const bpmLockEl = document.getElementById('doctor-bpm-lock-box');
+    const tba = report.target_bpm_analysis;
+    if (bpmLockEl && tba && (report.playable_count || 0) >= 2) {
+      bpmLockEl.style.display = 'flex';
+      const recBpm = Number(tba.target_bpm || tba.auto_recommended_bpm || 128).toFixed(1);
+      bpmLockEl.innerHTML = `
+        <div>
+          <strong>🔒 恒定主速度评估（${recBpm} BPM · ±${tba.tolerance_pct || 8}%）：</strong>
+          覆盖 <strong>${tba.in_pool_count}/${report.playable_count} 首 (${tba.coverage_pct}%)</strong>
+          · 🟢 无损区 ${tba.green_count} 首 · 🟡 降速厚重 ${tba.amber_pitchdown_count} 首 / 提速 ${tba.amber_pitchup_count} 首${tba.outlier_count ? ` · 🔴 超速 ${tba.outlier_count} 首` : ''}
+        </div>
+        <button class="btn sm" id="btn-doctor-lock-bpm" type="button">${state.targetBpmLocked ? `按 ${recBpm} BPM 恒速重排` : `🔒 锁定 ${recBpm} BPM 并排歌`}</button>
+      `;
+      document.getElementById('btn-doctor-lock-bpm')?.addEventListener('click', async () => {
+        setTargetBpmLock(true, Number(recBpm));
+        if (curveSel) curveSel.value = 'constant_bpm';
+        document.getElementById('btn-doctor-apply-all')?.click();
+      });
+    } else if (bpmLockEl) {
+      bpmLockEl.style.display = 'none';
     }
 
     if (bridgeEl) {
@@ -607,12 +736,19 @@
     const activePlName = document.getElementById('active-playlist-title')?.textContent?.trim() || 'DJ Setlist';
     showToast('正在生成上机演出备忘单 (Cue Sheet)…');
 
+    const lockedOn = state.targetBpmLocked && state.targetBpm >= 50;
     const plans = [];
     for (let i = 0; i < playable.length - 1; i++) {
       try {
         const p = await api('/api/mix/plan', {
           method: 'POST',
-          body: JSON.stringify({ track_a_id: playable[i].id, track_b_id: playable[i + 1].id, style: 'auto', technique: 'auto' })
+          body: JSON.stringify({
+            track_a_id: playable[i].id,
+            track_b_id: playable[i + 1].id,
+            style: 'auto',
+            technique: 'auto',
+            target_bpm: lockedOn ? state.targetBpm : null
+          })
         });
         plans.push(p);
       } catch {
@@ -625,6 +761,13 @@
       .map((t, i) => {
         const plan = i > 0 ? plans[i - 1] : null;
         const sm = STYLE_META_MAP[t.edm_style] || { short: t.edm_style || '--' };
+        let bpmCell = t.bpm ? Number(t.bpm).toFixed(1) : '--';
+        if (lockedOn && t.bpm) {
+          const fit = evaluateTargetBpmFitLocal(t.bpm, state.targetBpm, state.targetBpmTolerance);
+          const sign = fit.pct_shift >= 0 ? '+' : '';
+          const pColor = fit.zone === 'green' ? '#6ee7b7' : fit.zone === 'amber' ? '#fcd34d' : '#fda4af';
+          bpmCell = `${Number(t.bpm).toFixed(1)}<div style="font-size:10.5px;color:${pColor};">${fit.fits ? `→ ${state.targetBpm.toFixed(1)} (${sign}${fit.pct_shift}%)` : `超速 ${sign}${fit.pct_shift}%`}</div>`;
+        }
         const mixCell = plan
           ? `<div><strong>${escapeHtml(plan.technique_info?.short_zh || plan.active_technique)}</strong> (${plan.transition_bars}b)</div>
              <div class="sub">A 出: Bar ${plan.deck_a?.start_bar || 1} (${formatTime((plan.deck_a?.mix_start_ms || 0) / 1000)}) → B 进: Bar ${plan.deck_b?.start_bar || 1} (${formatTime((plan.deck_b?.cue_in_ms || 0) / 1000)})</div>
@@ -634,7 +777,7 @@
           <tr>
             <td class="num">${String(i + 1).padStart(2, '0')}</td>
             <td><div class="title">${escapeHtml(t.title)}</div><div class="sub">${escapeHtml(t.artist)}${t.album ? ` · ${escapeHtml(t.album)}` : ''}</div></td>
-            <td class="mono">${t.bpm ? Number(t.bpm).toFixed(1) : '--'}</td>
+            <td class="mono">${bpmCell}</td>
             <td class="key">${escapeHtml(t.camelot || '--')}</td>
             <td><span class="tag">${escapeHtml(sm.short)}</span></td>
             <td>${mixCell}</td>
@@ -878,6 +1021,7 @@
     onMixPlanChange: (plan) => renderMixCoach(plan),
     onMixProgress: (prog) => updateMixCoachProgress(prog),
     getSelectedTechnique: () => state.selectedTechnique || 'auto',
+    getTargetBpm: () => (state.targetBpmLocked && state.targetBpm >= 50 ? state.targetBpm : null),
     onCuesUpdated: async (trackId, cues) => {
       try {
         await api(`/api/tracks/${encodeURIComponent(trackId)}`, {
@@ -1169,6 +1313,15 @@
             </div>
 
             <div class="track-badges">
+              ${state.targetBpmLocked && state.targetBpm >= 50 && hasFile && t.bpm ? (() => {
+                const fit = evaluateTargetBpmFitLocal(t.bpm, state.targetBpm, state.targetBpmTolerance);
+                const sign = fit.pct_shift >= 0 ? '+' : '';
+                if (!fit.fits) {
+                  return `<span class="pill pitch-red" title="超出主速度 ${state.targetBpm.toFixed(1)} BPM ±${state.targetBpmTolerance}% 容差，建议移到压轴变速段或替换">⚠ 超主速 ${sign}${fit.pct_shift}%</span>`;
+                }
+                const dirTxt = Math.abs(fit.pct_shift) < 0.2 ? '原速锁拍' : (fit.pct_shift < 0 ? `降 ${fit.pct_shift}%` : `升 +${fit.pct_shift}%`);
+                return `<span class="pill pitch-${fit.zone}" title="上机开 Master Tempo，拨 Tempo 推钮至 ${sign}${fit.pct_shift}% 即可锁定 ${state.targetBpm.toFixed(1)} BPM">🔒 ${state.targetBpm.toFixed(1)} (${dirTxt})</span>`;
+              })() : ''}
               ${hasFile && t.edm_style ? (() => {
                 const sm = STYLE_META_MAP[t.edm_style] || { short: t.edm_style, name: t.edm_style };
                 return `<span class="pill style-pill" data-cycle-style="${escapeHtml(t.id)}" title="电音风格：${escapeHtml(sm.name)}（点击切换风格，自动匹配专属 DJ 技法）">${escapeHtml(sm.short)}</span>`;
@@ -1636,6 +1789,58 @@
     }
   });
 
+  function syncTargetBpmUi() {
+    const grp = document.getElementById('target-bpm-group');
+    const btn = document.getElementById('btn-target-bpm-toggle');
+    const inp = document.getElementById('target-bpm-input');
+    const tolEl = document.getElementById('target-bpm-tol');
+    if (grp) grp.classList.toggle('locked', Boolean(state.targetBpmLocked));
+    if (btn) btn.textContent = state.targetBpmLocked ? '🔒 已锁' : '🔒 恒速';
+    if (inp) {
+      inp.disabled = !state.targetBpmLocked;
+      if (state.targetBpm >= 50) inp.value = Number(state.targetBpm).toFixed(1);
+    }
+    if (tolEl) tolEl.value = String(state.targetBpmTolerance || 8);
+  }
+
+  function setTargetBpmLock(locked, bpmOverride = null) {
+    state.targetBpmLocked = Boolean(locked);
+    if (state.targetBpmLocked) {
+      if (bpmOverride && Number(bpmOverride) >= 50) {
+        state.targetBpm = Number(Number(bpmOverride).toFixed(1));
+      } else if (!state.targetBpm || state.targetBpm < 50) {
+        state.targetBpm = computeOptimalTargetBpmLocal(state.tracks, state.targetBpmTolerance);
+      }
+    }
+    syncTargetBpmUi();
+    mixer.applyTargetBpmToLoadedDecks(state.targetBpmLocked ? state.targetBpm : null);
+    renderTrackGrid();
+  }
+
+  document.getElementById('btn-target-bpm-toggle')?.addEventListener('click', () => {
+    const nextLocked = !state.targetBpmLocked;
+    const autoBpm = nextLocked ? computeOptimalTargetBpmLocal(state.tracks, state.targetBpmTolerance) : null;
+    setTargetBpmLock(nextLocked, autoBpm);
+    if (nextLocked) {
+      showToast(`🔒 已锁定全场主速度 ${state.targetBpm.toFixed(1)} BPM（±${state.targetBpmTolerance}%）：快歌自动降速打，双碟试听实时同步！`, 3800);
+    } else {
+      showToast('🔓 已关闭恒速锁定，恢复各曲目原速播放');
+    }
+  });
+
+  document.getElementById('target-bpm-input')?.addEventListener('change', (e) => {
+    const v = Number(e.target.value || 0);
+    if (v >= 60 && v <= 195) {
+      setTargetBpmLock(true, v);
+      showToast(`🔒 主速度已调整为 ${state.targetBpm.toFixed(1)} BPM`);
+    }
+  });
+
+  document.getElementById('target-bpm-tol')?.addEventListener('change', (e) => {
+    state.targetBpmTolerance = Number(e.target.value || 8);
+    renderTrackGrid();
+  });
+
   document.getElementById('btn-harmony-audit')?.addEventListener('click', () => openHarmonyAuditModal());
   document.getElementById('doctor-curve-select')?.addEventListener('change', (e) => {
     openHarmonyAuditModal(e.target.value);
@@ -1649,17 +1854,23 @@
     const orig = btn?.textContent || '';
     if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在优化整张歌单并写入 Hot Cue…'; }
     try {
+      const selCurve = document.getElementById('doctor-curve-select')?.value || 'auto';
       const res = await api('/api/setlist/optimize', {
         method: 'POST',
         body: JSON.stringify({
           playlist_id: state.activePlaylistId,
-          curve: document.getElementById('doctor-curve-select')?.value || 'auto',
+          curve: selCurve,
+          target_bpm: state.targetBpmLocked && state.targetBpm >= 50 ? state.targetBpm : null,
+          tolerance_pct: state.targetBpmTolerance || 8,
           reorder: Boolean(document.getElementById('doc-opt-reorder')?.checked ?? true),
           write_all_cues: Boolean(document.getElementById('doc-opt-cues')?.checked ?? true),
           fix_octave_bpm: Boolean(document.getElementById('doc-opt-octave')?.checked ?? true),
           remove_duplicates: Boolean(document.getElementById('doc-opt-dedup')?.checked ?? true)
         })
       });
+      if (res.chosen_curve === 'constant_bpm' && res.locked_target_bpm) {
+        setTargetBpmLock(true, res.locked_target_bpm);
+      }
       await refreshState();
       await openHarmonyAuditModal(res.chosen_curve || 'auto');
       const acts = (res.actions_taken || []).join(' · ') || '已更新';
@@ -1687,13 +1898,17 @@
     const presetSel = document.getElementById('smart-preset-select');
     const preset = presetSel?.value || 'warmup';
     const presetLabel = presetSel?.options?.[presetSel.selectedIndex]?.text || preset;
+    if (preset === 'constant_bpm' && !state.targetBpmLocked) {
+      setTargetBpmLock(true, computeOptimalTargetBpmLocal(state.tracks, state.targetBpmTolerance));
+    }
     const ordered = smartSequenceTracks(state.tracks, preset);
     await api(`/api/playlists/${encodeURIComponent(state.activePlaylistId)}/reorder`, {
       method: 'POST',
       body: JSON.stringify({ track_ids: ordered.map((x) => x.id) })
     });
     await refreshState();
-    showToast(`✨ 已按「${presetLabel}」演出曲线智能重排并保存！`);
+    const extra = preset === 'constant_bpm' ? `（已锁主速度 ${state.targetBpm.toFixed(1)} BPM）` : '';
+    showToast(`✨ 已按「${presetLabel}」演出曲线智能重排并保存${extra}！`);
   });
 
   document.getElementById('btn-automix-set')?.addEventListener('click', () => {

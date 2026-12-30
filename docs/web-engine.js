@@ -772,10 +772,31 @@
     };
   }
 
-  function buildMixPlanWeb(trA, trB, styleOverride = 'auto', techOverride = 'auto') {
+  function buildMixPlanWeb(trA, trB, styleOverride = 'auto', techOverride = 'auto', targetBpm = null) {
     const styleA = trA.edm_style || 'house';
     const styleB = trB.edm_style || 'house';
     const bpmSync = evaluateBpmSync(trA.bpm, trB.bpm);
+    let lockedTargetBpm = null;
+    let rateA = 1.0;
+    if (targetBpm && Number(targetBpm) >= 50) {
+      const tb = Number(Number(targetBpm).toFixed(1));
+      const fa = evaluateTargetBpmFitWeb(trA.bpm, tb, 10);
+      const fb = evaluateTargetBpmFitWeb(trB.bpm, tb, 10);
+      if (fa.fits && fb.fits) {
+        lockedTargetBpm = tb;
+        rateA = fa.effective_rate;
+        bpmSync.locked_target_bpm = tb;
+        bpmSync.target_rate_a = fa.effective_rate;
+        bpmSync.target_rate_b = fb.effective_rate;
+        bpmSync.target_rate_a_ramp = fa.effective_rate;
+        bpmSync.pct_diff = fb.pct_shift;
+        bpmSync.can_beatmatch = true;
+        bpmSync.sync_mode = fb.mode === 'double' ? 'double_b' : (fb.mode === 'half' ? 'half_b' : 'direct');
+        const aLbl = fa.pct_shift < -0.15 ? `降 ${fa.pct_shift}%` : (fa.pct_shift > 0.15 ? `升 +${fa.pct_shift}%` : '原速');
+        const bLbl = fb.pct_shift < -0.15 ? `降 ${fb.pct_shift}%` : (fb.pct_shift > 0.15 ? `升 +${fb.pct_shift}%` : '原速');
+        bpmSync.desc_zh = `🔒 恒速锁拍 ${tb.toFixed(1)} BPM（A ${aLbl} · B ${bLbl}，开 Master Tempo）`;
+      }
+    }
     const harmony = evaluateHarmony(trA.camelot, trB.camelot);
 
     let recTech = 'house_16bar_bass_swap';
@@ -863,19 +884,21 @@
       recommended_technique: recTech,
       active_technique: activeTech,
       technique_info: meta,
-      tempo_mode: built.tempo_mode,
+      tempo_mode: lockedTargetBpm ? 'locked_target' : built.tempo_mode,
+      locked_target_bpm: lockedTargetBpm,
       reason_zh: techOverride !== 'auto' ? `已切换技法：${meta.name_zh}` : reason,
       bpm_sync: bpmSync,
       harmony,
-      bar_duration_ms: Number(barMsA.toFixed(2)),
+      bar_duration_ms: Number((barMsA / Math.max(0.5, rateA)).toFixed(2)),
       transition_bars: bars,
-      transition_duration_ms: transMs,
+      transition_duration_ms: Math.round(transMs / Math.max(0.5, rateA)),
       lead_in_bars: leadBars,
-      echo_delay_sec: Number(Math.min(1.2, Math.max(0.12, (60 / bpmSync.bpm_a) * 0.75)).toFixed(4)),
+      echo_delay_sec: Number(Math.min(1.2, Math.max(0.12, (60 / (lockedTargetBpm || bpmSync.bpm_a)) * 0.75)).toFixed(4)),
       deck_a: {
         track_id: trA.id, title: trA.title, artist: trA.artist, style: styleA,
         lead_in_ms: leadMs, mix_start_ms: startA, mix_end_ms: Math.min(durA, startA + transMs),
         start_bar: Math.floor(startA / barMsA) + 1, anchor_label: anchorA,
+        target_rate: rateA,
         target_rate_ramp: bpmSync.target_rate_a_ramp,
         drop_ms: dropA ? dropA.start_ms : null
       },
@@ -918,8 +941,94 @@
     return `${((((p.num - 1 + semi * 7) % 12) + 12) % 12) + 1}${p.letter}`;
   }
 
-  function seqTracksWeb(tracks, curve = 'warmup') {
+  function evaluateTargetBpmFitWeb(rawBpm, targetBpm, tol = 8) {
+    const b = Number(rawBpm) || 0;
+    const t = Number(targetBpm) || 0;
+    const tolerance = Math.max(3, Math.min(12, Number(tol) || 8));
+    if (b < 45 || t < 45) return { raw_bpm: b, target_bpm: t, effective_rate: 1, pct_shift: 0, mode: 'direct', zone: 'green', fits: true };
+    const cands = [
+      { mode: 'direct', ratio: t / b },
+      { mode: 'double', ratio: t / (b * 2) },
+      { mode: 'half', ratio: t / (b * 0.5) }
+    ].sort((x, y) => Math.abs(x.ratio - 1) - Math.abs(y.ratio - 1));
+    const best = cands[0];
+    const pct = Number(((best.ratio - 1) * 100).toFixed(1));
+    const absPct = Math.abs(pct);
+    return {
+      raw_bpm: b, target_bpm: t,
+      effective_rate: Number(Math.max(0.90, Math.min(1.10, best.ratio)).toFixed(5)),
+      pct_shift: pct, mode: best.mode,
+      zone: absPct <= 4.0 ? 'green' : (absPct <= tolerance ? 'amber' : 'red'),
+      fits: absPct <= tolerance
+    };
+  }
+
+  function computeOptimalTargetBpmWeb(tracks, tol = 8) {
+    const bpms = (tracks || []).filter((t) => t.file_path && Number(t.bpm) >= 45).map((t) => Number(t.bpm));
+    if (!bpms.length) return 128.0;
+    const sorted = [...bpms].sort((a, b) => a - b);
+    const med = Math.round(sorted[Math.floor(sorted.length / 2)] * 2) / 2;
+    const cands = new Set([med]);
+    bpms.forEach((b) => {
+      const base = Math.round(b * 2) / 2;
+      [-3, -2, -1, 0, 1, 2, 3].forEach((off) => { const v = base + off; if (v >= 75 && v <= 185) cands.add(v); });
+    });
+    let bestBpm = med, bestScore = -1e9;
+    cands.forEach((cand) => {
+      let fitCnt = 0, greenCnt = 0, stretch = 0;
+      bpms.forEach((b) => {
+        const f = evaluateTargetBpmFitWeb(b, cand, tol);
+        if (f.fits) { fitCnt++; stretch += Math.abs(f.pct_shift); if (f.zone === 'green') greenCnt++; }
+      });
+      const sc = fitCnt * 100 + greenCnt * 14 - stretch * 1.8 - Math.abs(cand - med) * 0.25;
+      if (sc > bestScore) { bestScore = sc; bestBpm = cand; }
+    });
+    return Number(bestBpm.toFixed(1));
+  }
+
+  function seqTracksWeb(tracks, curve = 'warmup', targetBpm = null, tol = 8) {
     if (tracks.length <= 2) return [...tracks];
+    if (curve === 'constant_bpm') {
+      const anchor = (targetBpm && Number(targetBpm) >= 50) ? Number(targetBpm) : computeOptimalTargetBpmWeb(tracks, tol);
+      const inPool = [], outliers = [];
+      tracks.forEach((t) => {
+        if (evaluateTargetBpmFitWeb(t.bpm, anchor, tol).fits) inPool.push(t);
+        else outliers.push(t);
+      });
+      const orderGroup = (group) => {
+        if (group.length <= 2) return [...group];
+        const p = [...group].sort((a, b) => (a.energy || 3) - (b.energy || 3));
+        const out = [p.shift()];
+        while (p.length) {
+          const prev = out[out.length - 1];
+          const pos = out.length / Math.max(1, group.length - 1);
+          const targetE = 1.8 + pos * 3.0;
+          const pa = parseCamelot(prev.camelot);
+          let bestI = 0, bestS = -1e9;
+          for (let i = 0; i < p.length; i++) {
+            const c = p[i];
+            let s = 0;
+            const pb = parseCamelot(c.camelot);
+            if (pa && pb) {
+              const cw = (pb.num - pa.num + 12) % 12;
+              const d = Math.min(cw, (pa.num - pb.num + 12) % 12);
+              if (d === 0 && pa.letter === pb.letter) s += 62;
+              else if (d === 0) s += 56;
+              else if (d === 1 && pa.letter === pb.letter) s += 50;
+              else if (cw === 2 && pa.letter === pb.letter) s += 30;
+              else s -= d * 9;
+            }
+            s += 14 - Math.abs((c.energy || 3) - targetE) * 4.8;
+            s -= Math.abs(evaluateTargetBpmFitWeb(c.bpm, anchor, tol).pct_shift) * 0.9;
+            if (s > bestS) { bestS = s; bestI = i; }
+          }
+          out.push(p.splice(bestI, 1)[0]);
+        }
+        return out;
+      };
+      outliers.sort((a, b) => (a.bpm || 0) - (b.bpm || 0));
+      return [...orderGroup(inPool), ...outliers];
+    }
     const pool = [...tracks];
     const n = pool.length;
     if (curve === 'bpm_smooth') pool.sort((a, b) => (a.bpm || 124) - (b.bpm || 124));
@@ -966,18 +1075,31 @@
     return ordered;
   }
 
-  function scoreSetlistWeb(tracks) {
+  function scoreSetlistWeb(tracks, targetBpm = null, tol = 8) {
     const playable = tracks.filter((t) => Boolean(t.file_path));
     if (playable.length === 0) return { overall: 0, grade: 'D', subscores: { harmony: 0, bpm_flow: 0, energy_arc: 0, transition_readiness: 0, hardware_safety: 0 }, clashes: 0, cliffs: 0 };
     if (playable.length === 1) return { overall: 82, grade: 'A', subscores: { harmony: 80, bpm_flow: 80, energy_arc: 80, transition_readiness: 85, hardware_safety: 90 }, clashes: 0, cliffs: 0 };
     const nPairs = playable.length - 1;
+    const locked = Boolean(targetBpm && Number(targetBpm) >= 50);
     let clashes = 0, cliffs = 0, rough = 0;
     for (let i = 0; i < nPairs; i++) {
       const a = playable[i], b = playable[i + 1];
       if (a.camelot && b.camelot && !camelotCompatWeb(a.camelot, b.camelot)) clashes++;
-      const bs = evaluateBpmSync(a.bpm, b.bpm);
-      if (!bs.can_beatmatch) cliffs++;
-      else if (Math.abs(bs.pct_diff) > 6) rough++;
+      if (locked) {
+        const fa = evaluateTargetBpmFitWeb(a.bpm, targetBpm, tol);
+        const fb = evaluateTargetBpmFitWeb(b.bpm, targetBpm, tol);
+        if (fa.fits && fb.fits) {
+          if (fa.zone === 'amber' || fb.zone === 'amber') rough += 0.25;
+        } else {
+          const bs = evaluateBpmSync(a.bpm, b.bpm);
+          if (!bs.can_beatmatch) cliffs++;
+          else if (Math.abs(bs.pct_diff) > 6) rough++;
+        }
+      } else {
+        const bs = evaluateBpmSync(a.bpm, b.bpm);
+        if (!bs.can_beatmatch) cliffs++;
+        else if (Math.abs(bs.pct_diff) > 6) rough++;
+      }
     }
     const harmony = Math.max(0, Math.min(100, Math.round(100 - (clashes / nPairs) * 88)));
     const bpm_flow = Math.max(0, Math.min(100, Math.round(100 - ((cliffs + rough * 0.35) / nPairs) * 92)));
@@ -1002,11 +1124,43 @@
     return { overall, grade, subscores: { harmony, bpm_flow, energy_arc, transition_readiness, hardware_safety }, clashes, cliffs };
   }
 
-  function diagnoseSetlistWeb(tracks, curve = 'auto') {
+  function diagnoseSetlistWeb(tracks, curve = 'auto', targetBpm = null, tol = 8) {
     const playable = tracks.filter((t) => Boolean(t.file_path));
-    const core = scoreSetlistWeb(tracks);
+    const tolerance = Math.max(3, Math.min(12, Number(tol) || 8));
+    const autoBest = computeOptimalTargetBpmWeb(playable, tolerance);
+    const activeTarget = (targetBpm && Number(targetBpm) >= 50) ? Number(targetBpm) : (curve === 'constant_bpm' ? autoBest : null);
+    const evalBpm = activeTarget || autoBest;
+    const core = scoreSetlistWeb(tracks, activeTarget, tolerance);
     const issues = [];
     const bridge_suggestions = [];
+
+    let green_count = 0, amber_pitchdown_count = 0, amber_pitchup_count = 0, outlier_count = 0;
+    const tracks_fit = {};
+    playable.forEach((t, idx) => {
+      const f = evaluateTargetBpmFitWeb(t.bpm, evalBpm, tolerance);
+      tracks_fit[t.id] = f;
+      if (f.zone === 'green') green_count++;
+      else if (f.zone === 'amber') { if (f.pct_shift < 0) amber_pitchdown_count++; else amber_pitchup_count++; }
+      else {
+        outlier_count++;
+        if (activeTarget) {
+          issues.push({
+            id: `outlier-${t.id}`, category: 'bpm', severity: 'warning',
+            title_zh: `超出主速度 ${evalBpm.toFixed(1)} BPM 舒适区：#${idx + 1} ${t.title} (${Number(t.bpm).toFixed(1)} BPM)`,
+            detail_zh: `需变速 ${f.pct_shift >= 0 ? '+' : ''}${f.pct_shift}%（超出 ±${tolerance}% 容差）。`,
+            fix_hint_zh: '使用「恒速锁拍流」重排会自动归入压轴变速段。',
+            track_a_id: t.id, fix_action: 'reorder', fix_params: { curve: 'constant_bpm' }
+          });
+        }
+      }
+    });
+    const in_pool_count = green_count + amber_pitchdown_count + amber_pitchup_count;
+    const target_bpm_analysis = {
+      locked: Boolean(activeTarget), target_bpm: evalBpm, auto_recommended_bpm: autoBest,
+      tolerance_pct: tolerance, in_pool_count, green_count, amber_pitchdown_count, amber_pitchup_count, outlier_count,
+      coverage_pct: playable.length ? Math.round((in_pool_count / playable.length) * 100) : 0,
+      tracks_fit
+    };
     const duplicate_ids = [];
     const seen = new Map();
     tracks.forEach((t, idx) => {
@@ -1095,11 +1249,13 @@
       bpm: octMap.has(t.id) ? octMap.get(t.id) : t.bpm,
       cues: (t.cues || []).length >= 2 ? t.cues : [{ hot_cue: 1, time_ms: 0 }, { hot_cue: 4, time_ms: 60000 }]
     }));
-    const cands = curve === 'auto' ? ['warmup', 'peak_wave', 'harmonic_dark', 'bpm_smooth'] : [curve];
-    let bestCurve = cands[0], bestOrd = seqTracksWeb(simBase, bestCurve), bestAfter = scoreSetlistWeb(bestOrd);
+    const cands = curve === 'auto' ? ['constant_bpm', 'warmup', 'peak_wave', 'harmonic_dark', 'bpm_smooth'] : [curve];
+    let bestCurve = activeTarget ? 'constant_bpm' : cands[0];
+    let bestOrd = seqTracksWeb(simBase, bestCurve, evalBpm, tolerance);
+    let bestAfter = scoreSetlistWeb(bestOrd, bestCurve === 'constant_bpm' ? evalBpm : activeTarget, tolerance);
     for (const cv of cands) {
-      const ord = seqTracksWeb(simBase, cv);
-      const sc = scoreSetlistWeb(ord);
+      const ord = seqTracksWeb(simBase, cv, evalBpm, tolerance);
+      const sc = scoreSetlistWeb(ord, cv === 'constant_bpm' ? evalBpm : activeTarget, tolerance);
       if (sc.overall > bestAfter.overall) { bestCurve = cv; bestOrd = ord; bestAfter = sc; }
     }
     const style_distribution = {};
@@ -1116,6 +1272,7 @@
       subscores: core.subscores,
       issues,
       bridge_suggestions,
+      target_bpm_analysis,
       preview: {
         recommended_curve: bestCurve,
         before_score: core.overall,
@@ -1257,7 +1414,7 @@
       const trA = store.tracks.find((t) => t.id === body.track_a_id);
       const trB = store.tracks.find((t) => t.id === body.track_b_id);
       if (!trA || !trB) return jsonResp({ detail: 'Track not found' }, 404);
-      return jsonResp(buildMixPlanWeb(trA, trB, body.style || 'auto', body.technique || 'auto'));
+      return jsonResp(buildMixPlanWeb(trA, trB, body.style || 'auto', body.technique || 'auto', body.target_bpm || null));
     }
 
     if (path === '/api/mix/apply-cues' && method === 'POST') {
@@ -1391,13 +1548,15 @@
 
     if (path === '/api/setlist/diagnose' && method === 'POST') {
       const list = getTracksForPlaylist(body.playlist_id || 'default');
-      return jsonResp(diagnoseSetlistWeb(list, body.curve || 'auto'));
+      return jsonResp(diagnoseSetlistWeb(list, body.curve || 'auto', body.target_bpm || null, body.tolerance_pct || 8));
     }
 
     if (path === '/api/setlist/optimize' && method === 'POST') {
       const plId = body.playlist_id || 'default';
       const curve = body.curve || 'auto';
-      const before = diagnoseSetlistWeb(getTracksForPlaylist(plId), curve);
+      const tb = body.target_bpm || null;
+      const tol = body.tolerance_pct || 8;
+      const before = diagnoseSetlistWeb(getTracksForPlaylist(plId), curve, tb, tol);
       const actions = [];
 
       if (body.fix_octave_bpm !== false && before.octave_suspects?.length) {
@@ -1412,17 +1571,18 @@
         store.playlistOrder[plId] = (store.playlistOrder[plId] || []).filter((id) => !dupSet.has(id));
         actions.push(`清理 ${before.duplicate_ids.length} 首重复曲目`);
       }
-      const mid = diagnoseSetlistWeb(getTracksForPlaylist(plId), curve);
+      const mid = diagnoseSetlistWeb(getTracksForPlaylist(plId), curve, tb, tol);
       const chosenCurve = mid.preview.recommended_curve;
+      const effTarget = tb || (chosenCurve === 'constant_bpm' ? mid.target_bpm_analysis.target_bpm : null);
       if (body.reorder !== false && plId !== 'all' && mid.preview.optimized_track_ids?.length) {
         store.playlistOrder[plId] = [...mid.preview.optimized_track_ids];
-        actions.push(`按「${chosenCurve}」曲线优化排歌顺序`);
+        actions.push(chosenCurve === 'constant_bpm' && effTarget ? `按恒速锁拍流 (${effTarget.toFixed(1)} BPM) 优化排歌顺序` : `按「${chosenCurve}」曲线优化排歌顺序`);
       }
       if (body.write_all_cues !== false) {
         const ordered = getTracksForPlaylist(plId).filter((t) => Boolean(t.file_path));
         let cnt = 0;
         for (let i = 0; i < ordered.length - 1; i++) {
-          const plan = buildMixPlanWeb(ordered[i], ordered[i + 1], 'auto', 'auto');
+          const plan = buildMixPlanWeb(ordered[i], ordered[i + 1], 'auto', 'auto', effTarget);
           const outC = plan.suggested_cues?.track_a_out;
           const inC = plan.suggested_cues?.track_b_in;
           if (outC) {
@@ -1437,10 +1597,11 @@
         }
         if (cnt) actions.push(`自动写入 ${cnt} 处衔接的 Mix Out / Mix In Hot Cue`);
       }
-      const after = diagnoseSetlistWeb(getTracksForPlaylist(plId), chosenCurve);
+      const after = diagnoseSetlistWeb(getTracksForPlaylist(plId), chosenCurve, effTarget, tol);
       return jsonResp({
         ok: true,
         chosen_curve: chosenCurve,
+        locked_target_bpm: effTarget,
         actions_taken: actions,
         before_score: before.overall_score,
         after_score: after.overall_score,

@@ -122,9 +122,9 @@
             <label class="mini-slider"><span>HI</span><input type="range" id="deck-a-eq-high" min="-24" max="6" step="1" value="0" /></label>
             <label class="mini-slider flt" title="Color FX 滤波器：左低通 LPF / 中间直通 / 右高通 HPF（双击归零）"><span>FLT</span><input type="range" id="deck-a-filter" min="-1" max="1" step="0.02" value="0" /></label>
           </div>
-          <div class="tempo-fader-box" id="deck-a-tempo-wrap" title="传统 Tempo / Pitch 推钮 (±8%，双击归零)">
+          <div class="tempo-fader-box" id="deck-a-tempo-wrap" title="传统 Tempo / Pitch 推钮 (±10%，双击归零)">
             <div class="tempo-fader-top"><span>TEMPO</span><span class="tempo-pct" id="deck-a-pitch-pct">+0.0%</span><span class="tempo-led" id="deck-a-tempo-led">0%</span></div>
-            <input type="range" id="deck-a-pitch" min="0.92" max="1.08" step="0.001" value="1" />
+            <input type="range" id="deck-a-pitch" min="0.90" max="1.10" step="0.001" value="1" />
           </div>
         </div>
       </div>
@@ -236,9 +236,9 @@
             <label class="mini-slider"><span>HI</span><input type="range" id="deck-b-eq-high" min="-24" max="6" step="1" value="0" /></label>
             <label class="mini-slider flt" title="Color FX 滤波器：左低通 LPF / 中间直通 / 右高通 HPF（双击归零）"><span>FLT</span><input type="range" id="deck-b-filter" min="-1" max="1" step="0.02" value="0" /></label>
           </div>
-          <div class="tempo-fader-box" id="deck-b-tempo-wrap" title="传统 Tempo / Pitch 推钮 (±8%，双击归零)">
+          <div class="tempo-fader-box" id="deck-b-tempo-wrap" title="传统 Tempo / Pitch 推钮 (±10%，双击归零)">
             <div class="tempo-fader-top"><span>TEMPO</span><span class="tempo-pct" id="deck-b-pitch-pct">+0.0%</span><span class="tempo-led" id="deck-b-tempo-led">0%</span></div>
-            <input type="range" id="deck-b-pitch" min="0.92" max="1.08" step="0.001" value="1" />
+            <input type="range" id="deck-b-pitch" min="0.90" max="1.10" step="0.001" value="1" />
           </div>
         </div>
       </div>
@@ -340,9 +340,20 @@
             <span>歌单诊断 &amp; 完善</span>
           </button>
 
+          <div class="target-bpm-group" id="target-bpm-group" title="锁定全场目标主速度（如 135 BPM）：快歌自动降速打、慢歌微提速，开 Master Tempo 锁死舞池律动">
+            <button class="target-bpm-toggle" id="btn-target-bpm-toggle" type="button">🔒 恒速</button>
+            <input class="target-bpm-input" id="target-bpm-input" type="number" step="0.5" min="70" max="190" placeholder="BPM" disabled />
+            <select class="target-bpm-tol" id="target-bpm-tol" title="允许降速/提速的舒适容差范围">
+              <option value="6">±6%</option>
+              <option value="8" selected>±8%</option>
+              <option value="10">±10%</option>
+            </select>
+          </div>
+
           <div class="smart-seq-group">
             <select class="smart-preset-select" id="smart-preset-select" title="选择智能排歌演出能量曲线模板">
-              <option value="warmup">暖场渐升</option>
+              <option value="constant_bpm">恒速锁拍流</option>
+              <option value="warmup" selected>暖场渐升</option>
               <option value="peak_wave">炸场双峰</option>
               <option value="harmonic_dark">暗潮调性流</option>
               <option value="bpm_smooth">平顺BPM流</option>
@@ -607,6 +618,7 @@
             <span>目标演出曲线：</span>
             <select class="text-input doctor-curve-select" id="doctor-curve-select">
               <option value="auto">智能择优（自动匹配最高分曲线）</option>
+              <option value="constant_bpm">恒速锁拍流（全场锁主BPM·快歌降速打）</option>
               <option value="warmup">暖场渐升（从低到高顺滑爬坡）</option>
               <option value="peak_wave">炸场双峰（双高潮 + 缓冲呼吸）</option>
               <option value="harmonic_dark">暗潮调性流（和声优先 + 兼容半倍速）</option>
@@ -625,6 +637,8 @@
           <label><input type="checkbox" id="doc-opt-dedup" checked /> 清理重复曲目</label>
         </div>
       </div>
+
+      <div class="doctor-bpm-lock-box" id="doctor-bpm-lock-box" style="display:none;"></div>
 
       <div class="doctor-bridge-box" id="doctor-bridge-box" style="display:none;"></div>
 

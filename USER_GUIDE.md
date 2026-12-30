@@ -23,8 +23,8 @@
 | 版本 | 适合场景 | 获取与启动方式 |
 | :--- | :--- | :--- |
 | **🌐 在线网页版** | 零安装体验、随时演示排歌与 26 种换歌技巧 | 直接打开 [在线网页版](https://lililili2587.github.io/dj-usb-studio/)。自带 5 首多风格合成 Demo（含 Darkwave），也支持拖入本地音频浏览器离线分析（零上传），可导出 `rekordbox.xml` 与演出备忘单。 |
-| **🍎 macOS 原生版** | Mac 日常排歌、歌单诊断完善、改调与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.2.0-macOS.zip` → 解压到固定目录 → 双击 **`Install-macOS.command`**（首次若提示未验证开发者，右键点「打开」）。安装后自动出现在「应用程序」与 Dock。 |
-| **🪟 Windows 版** | Win10/11 日常排歌、歌单诊断完善与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.2.0-Windows.zip` → 解压 → 双击 **`Install-Windows.bat`**，自动创建桌面无黑框单入口快捷方式 **DJ USB Studio**。 |
+| **🍎 macOS 原生版** | Mac 日常排歌、恒速锁拍、诊断完善与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.3.0-macOS.zip` → 解压到固定目录 → 双击 **`Install-macOS.command`**（首次若提示未验证开发者，右键点「打开」）。安装后自动出现在「应用程序」与 Dock。 |
+| **🪟 Windows 版** | Win10/11 日常排歌、恒速锁拍、诊断与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.3.0-Windows.zip` → 解压 → 双击 **`Install-Windows.bat`**，自动创建桌面无黑框单入口快捷方式 **DJ USB Studio**。 |
 
 > **桌面版环境前提**：需本机已安装 **Python 3.10+** 与 **FFmpeg**（Mac 执行 `brew install ffmpeg`，Windows 执行 `winget install Gyan.FFmpeg`）。
 
@@ -54,8 +54,12 @@
 
 ---
 
-### 第 3 步：歌单深度诊断 & 一键完善（Setlist Doctor）
-如果你已经有一份现成的 DJ 歌单（本地音频文件夹、`rekordbox.xml` 或 `.m3u/.m3u8`），直接拖入或导入后点工具栏的 **「歌单诊断 & 完善」**：
+### 第 3 步：恒定主速度模式（Set BPM Lock）& 歌单深度诊断（Setlist Doctor）
+- **恒定主速度排歌 & 快歌降速打**：点工具栏的 **「🔒 恒速」** 按钮（或在智能排歌下拉框直接选 **「恒速锁拍流」**），系统会自动锁定当前歌单覆盖率最高的主速度（如 `135.0 BPM`，也可手动调整数值与 `±6% / ±8% / ±10%` 容差）：
+  - 每张曲目卡片立即标出上机调速刻度（🟢 `±4%` 无损区 · 🟡 `±4–8%` 降速厚重区 · 🔴 超速移至压轴）；
+  - 双碟混音台与整单连播自动把 Deck A / B 同步拨到同一个主速度播放（`±10%` 推钮），提前感受把快歌降速打的沉重律动，过渡结束后依然锁死主速度不跳回原速；
+  - 导出的「演出单」同步附上每首歌的目标主速度与精确 Tempo 百分比。
+- **导入现有歌单全面体检**：如果你已经有一份现成的 DJ 歌单（本地音频文件夹、`rekordbox.xml` 或 `.m3u/.m3u8`），直接拖入或导入后点工具栏的 **「歌单诊断 & 完善」**：
 - **5 维度健康评分（0–100 / S–D 级）**：自动评估 **和声流畅度 / 速度平顺度 / 能量弧线 / 混音锚点准备度 / XDJ-RX3 硬件安全**。
 - **自动揪出 7 类现场隐患**：调性碰撞（给出最小半音一键改调）、BPM 断崖跳变（自动给出目标 BPM 与 Camelot 调性的 **过桥曲补歌建议**）、疑似倍速/半速误判（一键 `×2/÷2`）、开场过炸或连续 E5 疲劳、重复曲目、缺失 Hot Cue 与缺失封面、以及高危 `E-8305` 音频格式。
 - **优化前 → 优化后一键完善**：选择目标演出曲线（智能择优 / 暖场渐升 / 炸场双峰 / 暗潮调性流 / 平顺 BPM 流），预览预计提分幅度，点击 **「✨ 一键完善当前歌单」** 即可一次性完成 **倍速修正 + 去重 + 最优重排 + 自动写入全单所有衔接的 Mix Out (Cue D) & Mix In (Cue A)**！

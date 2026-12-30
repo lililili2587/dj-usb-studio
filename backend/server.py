@@ -364,7 +364,9 @@ def api_build_mix_plan(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
         raise HTTPException(404, "Deck A 或 Deck B 曲目不存在")
     style = str(payload.get("style") or "auto").strip()
     technique = str(payload.get("technique") or "auto").strip()
-    return build_mix_plan(tr_a, tr_b, style_override=style, technique_override=technique)
+    tb_raw = payload.get("target_bpm")
+    target_bpm = float(tb_raw) if (tb_raw is not None and str(tb_raw).strip() != "" and float(tb_raw) >= 50.0) else None
+    return build_mix_plan(tr_a, tr_b, style_override=style, technique_override=technique, target_bpm=target_bpm)
 
 
 @app.post("/api/mix/apply-cues")
@@ -415,26 +417,32 @@ def api_apply_mix_cues(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
 # ==========================================
 @app.post("/api/setlist/diagnose")
 def api_setlist_diagnose(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
-    """Run comprehensive 5-dimension DJ setlist health check + Before/After optimization preview."""
+    """Run comprehensive 5-dimension DJ setlist health check + Target BPM Lock analysis + Before/After optimization preview."""
     playlist_id = str(payload.get("playlist_id") or "default").strip()
     curve = str(payload.get("curve") or "auto").strip()
+    tb_raw = payload.get("target_bpm")
+    target_bpm = float(tb_raw) if (tb_raw is not None and str(tb_raw).strip() != "" and float(tb_raw) >= 50.0) else None
+    tolerance_pct = float(payload.get("tolerance_pct") or 8.0)
     raw_tracks = list_tracks(playlist_id)
     enriched_tracks = [_enrich_track_for_ui(t) for t in raw_tracks]
-    return diagnose_setlist(enriched_tracks, curve=curve)
+    return diagnose_setlist(enriched_tracks, curve=curve, target_bpm=target_bpm, tolerance_pct=tolerance_pct)
 
 
 @app.post("/api/setlist/optimize")
 def api_setlist_optimize(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
-    """One-click setlist perfection: fix octave BPMs, deduplicate, reorder to optimal curve, and write all transition Hot Cues."""
+    """One-click setlist perfection: fix octave BPMs, deduplicate, reorder to optimal curve (or Target BPM Lock), and write all transition Hot Cues."""
     playlist_id = str(payload.get("playlist_id") or "default").strip()
     curve = str(payload.get("curve") or "auto").strip()
+    tb_raw = payload.get("target_bpm")
+    target_bpm = float(tb_raw) if (tb_raw is not None and str(tb_raw).strip() != "" and float(tb_raw) >= 50.0) else None
+    tolerance_pct = float(payload.get("tolerance_pct") or 8.0)
     do_octave = bool(payload.get("fix_octave_bpm", True))
     do_dedup = bool(payload.get("remove_duplicates", True))
     do_reorder = bool(payload.get("reorder", True))
     do_cues = bool(payload.get("write_all_cues", True))
 
     before_tracks = [_enrich_track_for_ui(t) for t in list_tracks(playlist_id)]
-    before_report = diagnose_setlist(before_tracks, curve=curve)
+    before_report = diagnose_setlist(before_tracks, curve=curve, target_bpm=target_bpm, tolerance_pct=tolerance_pct)
     actions_taken: List[str] = []
 
     # 1. Fix suspect half/double BPM tracks
@@ -489,13 +497,17 @@ def api_setlist_optimize(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
 
     # 3. Re-diagnose with updated BPM/dedup state and reorder playlist to optimal curve
     mid_tracks = [_enrich_track_for_ui(t) for t in list_tracks(playlist_id)]
-    mid_report = diagnose_setlist(mid_tracks, curve=curve)
+    mid_report = diagnose_setlist(mid_tracks, curve=curve, target_bpm=target_bpm, tolerance_pct=tolerance_pct)
     chosen_curve = mid_report["preview"]["recommended_curve"]
+    eff_target_bpm = target_bpm if target_bpm else (mid_report["target_bpm_analysis"]["target_bpm"] if chosen_curve == "constant_bpm" else None)
     if do_reorder and playlist_id != "all":
         opt_ids = mid_report["preview"].get("optimized_track_ids") or []
         if opt_ids:
             reorder_playlist(playlist_id, opt_ids)
-            actions_taken.append(f"按「{chosen_curve}」曲线优化排歌顺序")
+            if chosen_curve == "constant_bpm" and eff_target_bpm:
+                actions_taken.append(f"按恒速锁拍流 ({eff_target_bpm:.1f} BPM) 优化排歌顺序")
+            else:
+                actions_taken.append(f"按「{chosen_curve}」曲线优化排歌顺序")
 
     # 4. Write Mix Out (Cue D) & Mix In (Cue A) for every adjacent playable transition across the entire set!
     cues_written_pairs = 0
@@ -506,7 +518,7 @@ def api_setlist_optimize(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
             tr_a = playable[idx]
             tr_b = playable[idx + 1]
             try:
-                plan = build_mix_plan(tr_a, tr_b, style_override="auto", technique_override="auto")
+                plan = build_mix_plan(tr_a, tr_b, style_override="auto", technique_override="auto", target_bpm=eff_target_bpm)
                 sc = plan.get("suggested_cues") or {}
                 out_c = sc.get("track_a_out")
                 in_c = sc.get("track_b_in")
@@ -539,10 +551,11 @@ def api_setlist_optimize(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
             actions_taken.append(f"自动写入 {cues_written_pairs} 处衔接的 Mix Out (Cue D) & Mix In (Cue A)")
 
     after_tracks = [_enrich_track_for_ui(t) for t in list_tracks(playlist_id)]
-    after_report = diagnose_setlist(after_tracks, curve=chosen_curve)
+    after_report = diagnose_setlist(after_tracks, curve=chosen_curve, target_bpm=eff_target_bpm, tolerance_pct=tolerance_pct)
     return {
         "ok": True,
         "chosen_curve": chosen_curve,
+        "locked_target_bpm": eff_target_bpm,
         "actions_taken": actions_taken,
         "before_score": before_report["overall_score"],
         "after_score": after_report["overall_score"],

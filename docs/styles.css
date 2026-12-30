@@ -2207,6 +2207,101 @@ input, textarea, select {
   display: block;
 }
 
+.target-bpm-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  background: #08090c;
+  border: 1px solid var(--border);
+  padding: 2px;
+  gap: 2px;
+}
+.target-bpm-group.locked {
+  border-color: rgba(249, 115, 22, 0.55);
+  background: rgba(249, 115, 22, 0.08);
+}
+
+.target-bpm-toggle {
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.12s ease;
+}
+.target-bpm-toggle:hover { color: var(--text); }
+.target-bpm-group.locked .target-bpm-toggle {
+  background: rgba(249, 115, 22, 0.22);
+  color: #fed7aa;
+}
+
+.target-bpm-input {
+  width: 54px;
+  height: 22px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+.target-bpm-input:focus { border-color: var(--pioneer-orange); }
+.target-bpm-input:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.target-bpm-tol {
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 0 3px;
+  outline: none;
+  cursor: pointer;
+}
+.target-bpm-tol option { background: #14171d; color: var(--text); }
+
+.pill.pitch-green {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.36);
+  color: #6ee7b7;
+  font-variant-numeric: tabular-nums;
+}
+.pill.pitch-amber {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: #fcd34d;
+  font-variant-numeric: tabular-nums;
+}
+.pill.pitch-red {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(244, 63, 94, 0.42);
+  color: #fda4af;
+  font-variant-numeric: tabular-nums;
+}
+
+.doctor-bpm-lock-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  font-size: 11.5px;
+  color: #e0f2fe;
+}
+
 .smart-seq-group {
   display: inline-flex;
   align-items: center;
