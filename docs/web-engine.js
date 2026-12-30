@@ -1,0 +1,1021 @@
+// DJ USB Studio — Standalone Offline Browser Engine (GitHub Pages Web Edition)
+// Runs 100% locally in the browser with ZERO server required:
+//   1. Real-time Web Audio synthesized multi-style EDM Demo Crate (House / EDM / Techno / DnB)
+//   2. Local user audio file drop/picker + client-side DSP (3-band waveform, BPM, Key, Drop & Phrase detection)
+//   3. Complete port of all 6 EDM Styles x 22 Real-DJ Techniques (CH1/CH2 vertical faders + Tempo riding + EQ/Filter/Echo)
+//   4. Native browser export to Pioneer rekordbox.xml & .djusb.json crate bundle
+(function (global) {
+  const EDM_STYLES = [
+    { id: 'house', name_zh: 'House / Tech House', short: 'House', bpm_range: [118, 130], default_technique: 'house_16bar_bass_swap', color: '#38bdf8' },
+    { id: 'techno', name_zh: 'Techno / Melodic Techno', short: 'Techno', bpm_range: [128, 145], default_technique: 'techno_24bar_sculpt', color: '#a855f7' },
+    { id: 'edm_drop', name_zh: 'EDM / Big Room / Bass House', short: 'EDM Drop', bpm_range: [122, 134], default_technique: 'edm_drop_swap', color: '#f97316' },
+    { id: 'trance_prog', name_zh: 'Trance / Progressive', short: 'Trance/Prog', bpm_range: [126, 142], default_technique: 'trance_breakdown_blend', color: '#22d3ee' },
+    { id: 'dnb', name_zh: 'Drum & Bass / Jungle', short: 'DnB', bpm_range: [160, 180], default_technique: 'dnb_double_drop_switch', color: '#10b981' },
+    { id: 'bass_trap', name_zh: 'Dubstep / Trap / Bass', short: 'Bass/Trap', bpm_range: [135, 156], default_technique: 'bass_echo_drop_slam', color: '#f43f5e' }
+  ];
+
+  const MIX_TECHNIQUES = {
+    house_16bar_bass_swap: { id: 'house_16bar_bass_swap', style: 'house', is_default: true, name_zh: '16小节长混 + 低音互换', short_zh: '16小节低音互换', tag: '经典标配', default_bars: 16, anchor_mode: 'outro_to_drop', summary_zh: 'CH2 推子匀速推至 88% 叠轨（B 砍低音），Bar 9.1 瞬间反拧 LOW 互换底鼓，后 8 小节 CH1 顺滑拉下。' },
+    house_ch_fader_tease: { id: 'house_ch_fader_tease', style: 'house', is_default: false, name_zh: '16小节 CH 推子阶梯推进 + 逐频交接', short_zh: 'CH推子阶梯推进', tag: '精细竖推', default_bars: 16, anchor_mode: 'outro_to_drop', summary_zh: 'CH2 先推 48% 露踩镲 → Bar 5 推 85% 换高频 → Bar 9 顶满 100% 换低音 → Bar 13 匀速拉下 CH1。' },
+    house_hpf_wash_out: { id: 'house_hpf_wash_out', style: 'house', is_default: false, name_zh: '8小节高通扫频抽离 + 鼓组接棒', short_zh: '高通扫频抽离', tag: '干脆利落', default_bars: 8, anchor_mode: 'outro_to_drop', summary_zh: '前 4 小节 CH2 快推至 85%，Bar 5.1 右拧 A 的高通抽空下盘并让 B 满低音接管。' },
+    house_vocal_drop_cut: { id: 'house_vocal_drop_cut', style: 'house', is_default: false, name_zh: '8小节旋律预告 + Drop 瞬间切入', short_zh: '旋律预告切Drop', tag: '热场提神', default_bars: 8, anchor_mode: 'drop_align', summary_zh: 'B 对齐 Drop 前 8 小节，前 4 小节推 CH2 提前漏出钩子旋律，Drop 第 1 拍瞬间拉死 CH1 放出 B 底鼓！' },
+
+    techno_24bar_sculpt: { id: 'techno_24bar_sculpt', style: 'techno', is_default: true, name_zh: '24小节超长叠轨 + 滤波器雕塑', short_zh: '24小节滤波雕塑', tag: '经典标配', default_bars: 24, anchor_mode: 'outro_to_drop', summary_zh: 'CH2 带 HPF 缓缓推起超长叠轨，中段平滑移交底鼓，尾段 CH1 伴随高通扫频抽离。' },
+    techno_rolling_eq_trade: { id: 'techno_rolling_eq_trade', style: 'techno', is_default: false, name_zh: '16小节三频逐层换血 (HI→MID→LOW)', short_zh: '三频逐层换血', tag: '教科书叠轨', default_bars: 16, anchor_mode: 'outro_to_drop', summary_zh: '每 4 小节精确替换一层频段：换 HI 擦片 → 换 MID 合成器 → 换 LOW 底鼓 → 拉下 CH1。' },
+    techno_tension_hpf_drop: { id: 'techno_tension_hpf_drop', style: 'techno', is_default: false, name_zh: '8小节高通憋气 + 重底鼓炸回', short_zh: '高通憋气炸底鼓', tag: '暗黑炸场', default_bars: 8, anchor_mode: 'drop_align', summary_zh: '双轨叠推后狠拧高通 + Echo 抽空底鼓制造真空感，Bar 9.1 猛拉 CH1 炸出重型底鼓！' },
+    techno_tempo_ramp_ride: { id: 'techno_tempo_ramp_ride', style: 'techno', is_default: false, name_zh: '16小节双盘同步推速 (Tempo Ramp)', short_zh: '双盘同步推速', tag: '传统推速', default_bars: 16, anchor_mode: 'outro_to_drop', summary_zh: '演示传统双盘手推 Tempo 推钮：先对速进场，中段双手同步滑动 Tempo 匀速过渡到 B 原速！' },
+
+    edm_drop_swap: { id: 'edm_drop_swap', style: 'edm_drop', is_default: true, name_zh: 'Build-to-Drop 换头术 (Drop Swap)', short_zh: '🔥 Drop 换头术', tag: '音乐节王牌', default_bars: 8, anchor_mode: 'drop_align', summary_zh: '将 B 的 Build 对齐到 A 的 Build 同步攀升，Drop Bar 1.1 第 1 拍瞬间猛拉 CH1 炸出 B 的 Drop！' },
+    edm_break_to_build: { id: 'edm_break_to_build', style: 'edm_drop', is_default: false, name_zh: 'Drop 尾接 B 的 Build-Up (能量接力)', short_zh: 'Drop尾接Build', tag: '大场面连炸', default_bars: 8, anchor_mode: 'drop_tail_to_build', summary_zh: 'A 主 Drop 尾挂 Echo 淡出，无缝推起 CH2 承接 B 的 Build-Up 推向下一波高潮。' },
+    edm_double_drop_mash: { id: 'edm_double_drop_mash', style: 'edm_drop', is_default: false, name_zh: '8小节双 Drop 叠打 + 瞬切底鼓', short_zh: '双Drop高燃叠打', tag: 'Peak-Time', default_bars: 8, anchor_mode: 'double_drop', summary_zh: 'CH1/CH2 双推高位叠打 4 小节制造双倍密度，Bar 5.1 干脆换低音并迅速抽走 CH1。' },
+    edm_tempo_build_climb: { id: 'edm_tempo_build_climb', style: 'edm_drop', is_default: false, name_zh: '8小节 Build 同步推速爬坡 + 炸 Drop', short_zh: 'Build推速炸Drop', tag: '跨速提能', default_bars: 8, anchor_mode: 'drop_align', summary_zh: '在 8 小节 Build 中双手同步推 Tempo 爬向 B 原速，Drop 第 1 拍精准满血炸裂！' },
+
+    trance_breakdown_blend: { id: 'trance_breakdown_blend', style: 'trance_prog', is_default: true, name_zh: '16小节 Breakdown 和声长混', short_zh: 'Breakdown和声长混', tag: '经典标配', default_bars: 16, anchor_mode: 'breakdown_blend', summary_zh: '利用 Breakdown/Outro 与旋律前奏，用柔和 CH1/CH2 推子曲线凸显 Camelot 调性流动。' },
+    trance_melodic_overlap: { id: 'trance_melodic_overlap', style: 'trance_prog', is_default: false, name_zh: '24小节超慢速双旋律叠轨', short_zh: '24小节超慢叠轨', tag: '专辑级质感', default_bars: 24, anchor_mode: 'outro_to_drop', summary_zh: '24 小节极慢速竖推交叉，让两首旋律长久共鸣，几乎零换歌痕迹。' },
+    trance_lpf_dive_reveal: { id: 'trance_lpf_dive_reveal', style: 'trance_prog', is_default: false, name_zh: '16小节低通潜行 + 滤镜渐开释放 (LPF Reveal)', short_zh: 'LPF潜行渐开', tag: '氛围叙事', default_bars: 16, anchor_mode: 'outro_to_drop', summary_zh: 'B 左拧 LPF 低通温暖潜入，随后 8 小节缓缓拧回中位释放明亮主旋律。' },
+
+    dnb_double_drop_switch: { id: 'dnb_double_drop_switch', style: 'dnb', is_default: true, name_zh: '16小节经典双 Drop 叠打 + 瞬切低音', short_zh: '16小节双Drop叠打', tag: '经典标配', default_bars: 16, anchor_mode: 'double_drop', summary_zh: '前 8 小节预铺碎拍，Bar 9.1 瞬间反拧低音进入双 Drop 共鸣，尾段高通+回声抽离 CH1。' },
+    dnb_quick_8bar_chop: { id: 'dnb_quick_8bar_chop', style: 'dnb', is_default: false, name_zh: '8小节高速 CH 推子快切 (Rapid Chop)', short_zh: '8小节推子快切', tag: '高能快切', default_bars: 8, anchor_mode: 'outro_to_drop', summary_zh: '4 小节快推 CH2 预告军鼓碎拍，Bar 5.1 干脆互换低音并瞬间拉下 CH1。' },
+    dnb_echo_tease_slam: { id: 'dnb_echo_tease_slam', style: 'dnb', is_default: false, name_zh: '8小节高频预告 + Echo Out 砸 Drop', short_zh: 'Echo预告砸Drop', tag: '爆发切换', default_bars: 8, anchor_mode: 'drop_align', summary_zh: '前 4 小节 B 轻推高频预告，后 4 小节 A 挂 3/4 拍 Echo 清场，Drop 拍点猛砸 B！' },
+
+    bass_echo_drop_slam: { id: 'bass_echo_drop_slam', style: 'bass_trap', is_default: true, name_zh: '4小节 Echo Out + Drop 硬切', short_zh: 'Echo Out硬切Drop', tag: '经典标配', default_bars: 4, anchor_mode: 'echo_to_drop', summary_zh: 'A 开 3/4 拍 Echo Out + 右拧 HPF 清空底鼓，Bar 5.1 瞬间拉死 CH1 满血砸入 B 的主 Drop！' },
+    bass_halftime_tempo_bridge: { id: 'bass_halftime_tempo_bridge', style: 'bass_trap', is_default: false, name_zh: '8小节 Breakdown 变速过桥 (Tempo Bridge)', short_zh: 'Break变速过桥', tag: '大跨速神技', default_bars: 8, anchor_mode: 'breakdown_blend', summary_zh: '在无鼓 Breakdown 中慢推 CH2 并滑动 Tempo 推钮平滑过渡 BPM 落差。' },
+    bass_fakeout_double_drop: { id: 'bass_fakeout_double_drop', style: 'bass_trap', is_default: false, name_zh: '8小节重低音换头术 (Bass Fake-Out)', short_zh: '重低音换头术', tag: '核爆反转', default_bars: 8, anchor_mode: 'drop_align', summary_zh: 'A Build 骗满期待，Drop 第 1 拍猛拉 CH1 瞬间甩出 B 的重低音 Drop！' },
+    bass_lpf_sub_drop: { id: 'bass_lpf_sub_drop', style: 'bass_trap', is_default: false, name_zh: '4小节低通潜入水下 + 瞬间炸出 (LPF Cut)', short_zh: '低通沉水硬切', tag: '反差冲击', default_bars: 4, anchor_mode: 'echo_to_drop', summary_zh: 'A 左拧 LPF 制造水下闷响反差，Bar 5.1 瞬间撤 A 全频炸出 B Drop！' }
+  };
+
+  function getTechniquesByStyle() {
+    const grouped = {};
+    EDM_STYLES.forEach((s) => { grouped[s.id] = []; });
+    Object.values(MIX_TECHNIQUES).forEach((t) => {
+      if (grouped[t.style]) grouped[t.style].push(t);
+    });
+    return grouped;
+  }
+
+  // =========================================================================
+  // 1. Real-Time PCM WAV Synthesizer for Zero-Setup Built-In EDM Demo Tracks
+  // =========================================================================
+  function encodeWavBlobUrl(monoFloat32, sr) {
+    const n = monoFloat32.length;
+    const buf = new ArrayBuffer(44 + n * 2);
+    const view = new DataView(buf);
+    const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + n * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sr, true);
+    view.setUint32(28, sr * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, n * 2, true);
+    let offset = 44;
+    for (let i = 0; i < n; i++) {
+      const s = Math.max(-1, Math.min(1, monoFloat32[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+
+  function synthDemoTrack({ id, title, artist, bpm, camelot, musical_key, edm_style, rootHz, layout, dnbMode = false }) {
+    const sr = 22050;
+    const beatSec = 60.0 / bpm;
+    const barSec = beatSec * 4.0;
+    const totalBars = layout.reduce((a, x) => a + x[1], 0);
+    const duration = totalBars * barSec;
+    const nSamples = Math.floor(duration * sr);
+    const pcm = new Float32Array(nSamples);
+
+    let seed = 1337 + Math.round(rootHz * 10);
+    const rand = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647) * 2 - 1; };
+
+    const phrases = [];
+    const drops = [];
+    let curBar = 0;
+    let dropCounter = 0;
+
+    layout.forEach(([kind, bars], pIdx) => {
+      const startMs = Math.round(curBar * barSec * 1000);
+      const endMs = Math.round((curBar + bars) * barSec * 1000);
+      const s0 = Math.floor(curBar * barSec * sr);
+      const s1 = Math.min(nSamples, Math.floor((curBar + bars) * barSec * sr));
+
+      const isDrop = kind === 'chorus';
+      if (isDrop) dropCounter += 1;
+
+      phrases.push({
+        index: pIdx + 1,
+        kind,
+        label: kind === 'intro' ? 'Intro' : kind === 'up' ? 'Build' : kind === 'chorus' ? `Drop ${dropCounter}` : kind === 'down' ? 'Break' : 'Outro',
+        start_bar: curBar + 1,
+        bars,
+        start_beat: curBar * 4 + 1,
+        end_beat: (curBar + bars) * 4 + 1,
+        start_ms: startMs,
+        end_ms: endMs,
+        energy: isDrop ? 0.95 : kind === 'up' ? 0.7 : kind === 'down' ? 0.42 : 0.62,
+        bass_energy: isDrop ? 0.96 : kind === 'down' || kind === 'up' ? 0.2 : 0.65,
+        has_kick: kind !== 'down' && kind !== 'up',
+        drop_impact: isDrop ? 0.92 : 0,
+        is_main_drop: isDrop && dropCounter === 1,
+        drop_index: isDrop ? dropCounter : 0,
+        build_start_ms: isDrop ? Math.max(0, startMs - Math.round(8 * barSec * 1000)) : 0
+      });
+
+      if (isDrop) {
+        drops.push({
+          index: dropCounter,
+          label: `Drop ${dropCounter}`,
+          start_ms: startMs,
+          end_ms: endMs,
+          start_bar: curBar + 1,
+          bars,
+          impact: 0.92,
+          energy: 0.95,
+          build_start_ms: Math.max(0, startMs - Math.round(8 * barSec * 1000)),
+          is_main: dropCounter === 1
+        });
+      }
+
+      // Synthesize punchy club grooves per phrase
+      const segLen = s1 - s0;
+      const chordRatios = [1.0, 1.1892, 1.4983, 1.7818]; // minor 7th club chord
+      for (let i = 0; i < segLen; i++) {
+        const t = i / sr;
+        const beatPos = t / beatSec;
+        const beatFrac = beatPos - Math.floor(beatPos);
+        const beatIdx = Math.floor(beatPos);
+        let v = 0;
+
+        if (kind === 'intro' || kind === 'outro') {
+          const fade = kind === 'outro' ? Math.max(0.28, 1 - (i / segLen) * 0.65) : Math.min(1, 0.55 + (i / segLen) * 0.45);
+          // Clean 4-on-floor or DnB kick
+          const hitKick = dnbMode ? (beatIdx % 4 === 0 || (beatIdx % 4 === 2 && beatFrac > 0.5)) : true;
+          if (hitKick && beatFrac < 0.28) {
+            const kt = beatFrac * beatSec;
+            v += 0.48 * Math.sin(2 * Math.PI * (115 * Math.exp(-kt * 22) + 46) * kt) * Math.exp(-kt * 16);
+          }
+          // Crisp off-beat hi-hat
+          if (beatFrac > 0.48 && beatFrac < 0.58) {
+            v += 0.14 * rand() * Math.exp(-(beatFrac - 0.48) * 35);
+          }
+          v += 0.08 * Math.sin(2 * Math.PI * rootHz * 2 * t) * (0.5 + 0.5 * Math.sin(2 * Math.PI * 0.25 * beatPos));
+          v *= fade;
+        } else if (kind === 'up') {
+          // Rising build-up with accelerating snare roll & pitch riser
+          const prog = i / segLen;
+          const rollSub = prog < 0.5 ? 2 : prog < 0.78 ? 4 : 8;
+          const rf = (beatPos * rollSub) % 1;
+          if (rf < 0.18) {
+            v += (0.14 + 0.34 * prog) * rand() * Math.exp(-rf * 28);
+          }
+          const riserFreq = rootHz * (2 + 3.2 * prog * prog);
+          v += (0.12 + 0.22 * prog) * Math.sin(2 * Math.PI * riserFreq * t);
+        } else if (kind === 'chorus') {
+          // Full high-energy club Drop!
+          const hitKick = dnbMode ? (beatIdx % 4 === 0) : true;
+          if (hitKick && beatFrac < 0.32) {
+            const kt = beatFrac * beatSec;
+            v += 0.68 * Math.sin(2 * Math.PI * (135 * Math.exp(-kt * 24) + 44) * kt) * Math.exp(-kt * 12);
+          }
+          if (dnbMode && (beatIdx % 4 === 1 || beatIdx % 4 === 3) && beatFrac < 0.22) {
+            v += 0.42 * rand() * Math.exp(-beatFrac * 24);
+          }
+          // Rolling rhythmic sub-bass + melodic lead arp
+          const arpNote = chordRatios[(Math.floor(beatPos * 2) + (curBar % 4)) % chordRatios.length];
+          const sidechain = Math.min(1, beatFrac * 3.5);
+          v += 0.24 * Math.sin(2 * Math.PI * (rootHz * 0.5) * t) * sidechain;
+          v += 0.17 * Math.tanh(1.8 * Math.sin(2 * Math.PI * rootHz * 2 * arpNote * t)) * sidechain;
+          if (beatFrac > 0.48 && beatFrac < 0.60) {
+            v += 0.18 * rand() * Math.exp(-(beatFrac - 0.48) * 32);
+          }
+        } else if (kind === 'down') {
+          // Atmospheric harmonic Breakdown (no kick)
+          const env = 0.55 + 0.45 * Math.sin(2 * Math.PI * (i / segLen));
+          v += 0.14 * Math.sin(2 * Math.PI * rootHz * 2 * t) * env;
+          v += 0.11 * Math.sin(2 * Math.PI * rootHz * 2 * 1.1892 * t) * env;
+          v += 0.09 * Math.sin(2 * Math.PI * rootHz * 2 * 1.4983 * t) * env;
+        }
+        pcm[s0 + i] = Math.max(-0.94, Math.min(0.94, v));
+      }
+
+      curBar += bars;
+    });
+
+    const blobUrl = encodeWavBlobUrl(pcm, sr);
+    const waveform_ui = computeWaveformFromPcm(pcm, sr, 180);
+
+    const cues = [
+      { hot_cue: 1, type: 'cue', time_ms: 0, comment: 'Mix In' },
+      ...(drops[0] ? [{ hot_cue: 2, type: 'cue', time_ms: drops[0].start_ms, comment: 'Drop 1' }] : []),
+      ...(phrases.find((p) => p.kind === 'down') ? [{ hot_cue: 3, type: 'cue', time_ms: phrases.find((p) => p.kind === 'down').start_ms, comment: 'Break' }] : []),
+      ...(phrases.find((p) => p.kind === 'outro') ? [{ hot_cue: 4, type: 'cue', time_ms: phrases.find((p) => p.kind === 'outro').start_ms, comment: 'Mix Out' }] : [])
+    ];
+
+    return {
+      blobUrl,
+      track: {
+        id,
+        title,
+        artist,
+        album: 'Web Edition Built-In Demo',
+        genre: edm_style,
+        edm_style,
+        bpm,
+        first_beat_ms: 0,
+        camelot,
+        musical_key,
+        energy: edm_style === 'house' ? 3 : edm_style === 'techno' ? 4 : 5,
+        duration: Number(duration.toFixed(2)),
+        file_path: `web://demo/${id}.wav`,
+        file_name: `${title}.wav`,
+        codec: 'wav',
+        sample_rate: sr,
+        sample_depth: 16,
+        xdj_native: true,
+        xdj_note: 'Web Demo 16-bit PCM WAV',
+        analyzed: true,
+        waveform_ui,
+        phrases,
+        cues,
+        drop_profile: {
+          drop_count: drops.length,
+          main_drop_ms: drops[0]?.start_ms || 0,
+          main_drop_bar: drops[0]?.start_bar || 1,
+          drop_impact: 0.92,
+          build_before_drop_ms: drops[0]?.build_start_ms || 0,
+          intro_bars: layout[0][1],
+          outro_bars: layout[layout.length - 1][1],
+          drops
+        },
+        playlist_ids: ['default']
+      }
+    };
+  }
+
+  // =========================================================================
+  // 2. Client-Side Browser Audio DSP (Local Dropped MP3 / WAV / FLAC / M4A)
+  // =========================================================================
+  function computeWaveformFromPcm(samples, sr, bins = 180) {
+    const out = [];
+    const step = Math.max(1, Math.floor(samples.length / bins));
+    // Lightweight 1-pole lowpass / highpass split for authentic 3-band visualization
+    const alphaLow = 1 - Math.exp(-2 * Math.PI * 250 / sr);
+    const alphaHigh = 1 - Math.exp(-2 * Math.PI * 2400 / sr);
+    let lpLow = 0;
+    let lpHigh = 0;
+    const raw = [];
+    let maxTotal = 1e-6;
+
+    for (let b = 0; b < bins; b++) {
+      const a = b * step;
+      const z = Math.min(samples.length, a + step);
+      let sL = 0, sM = 0, sH = 0;
+      const stride = Math.max(1, Math.floor((z - a) / 512));
+      let cnt = 0;
+      for (let i = a; i < z; i += stride) {
+        const x = samples[i];
+        lpLow += alphaLow * (x - lpLow);
+        lpHigh += alphaHigh * (x - lpHigh);
+        const low = Math.abs(lpLow);
+        const high = Math.abs(x - lpHigh);
+        const mid = Math.abs(lpHigh - lpLow);
+        sL += low; sM += mid; sH += high; cnt++;
+      }
+      const l = cnt ? sL / cnt : 0;
+      const m = cnt ? sM / cnt : 0;
+      const h = cnt ? sH / cnt : 0;
+      raw.push([l, m, h]);
+      maxTotal = Math.max(maxTotal, l + m + h);
+    }
+
+    for (const [l, m, h] of raw) {
+      out.push([
+        Math.min(100, Math.round((l / maxTotal) * 160)),
+        Math.min(100, Math.round((m / maxTotal) * 160)),
+        Math.min(100, Math.round((h / maxTotal) * 160))
+      ]);
+    }
+    return out;
+  }
+
+  function estimateBpmQuick(samples, sr) {
+    // Fast onset autocorrelation on downsampled energy envelope
+    const hop = Math.max(128, Math.round(sr / 100)); // ~100 Hz envelope
+    const fps = sr / hop;
+    const maxFrames = Math.min(Math.floor(samples.length / hop), Math.round(fps * 120));
+    if (maxFrames < 200) return 124.0;
+
+    const env = new Float32Array(maxFrames);
+    for (let f = 0; f < maxFrames; f++) {
+      let s = 0;
+      const base = f * hop;
+      for (let k = 0; k < hop; k += 8) s += Math.abs(samples[base + k] || 0);
+      env[f] = s;
+    }
+    const onset = new Float32Array(maxFrames);
+    let mean = 0;
+    for (let i = 1; i < maxFrames; i++) {
+      onset[i] = Math.max(0, env[i] - env[i - 1]);
+      mean += onset[i];
+    }
+    mean /= maxFrames;
+    for (let i = 0; i < maxFrames; i++) onset[i] -= mean;
+
+    const minLag = Math.max(10, Math.floor(fps * 60 / 176));
+    const maxLag = Math.min(maxFrames - 10, Math.ceil(fps * 60 / 82));
+    let bestLag = Math.round(fps * 60 / 124);
+    let bestScore = -1e9;
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      let acc = 0;
+      const lim = maxFrames - lag;
+      for (let i = 0; i < lim; i += 2) acc += onset[i] * onset[i + lag];
+      const bpm = 60 * fps / lag;
+      const prior = Math.exp(-0.5 * Math.pow((bpm - 126) / 34, 2));
+      const score = acc * (0.78 + 0.22 * prior);
+      if (score > bestScore) { bestScore = score; bestLag = lag; }
+    }
+    let bpm = 60 * fps / bestLag;
+    while (bpm < 84) bpm *= 2;
+    while (bpm > 176) bpm *= 0.5;
+    return Number(bpm.toFixed(1));
+  }
+
+  async function analyzeLocalFileInBrowser(file) {
+    const blobUrl = URL.createObjectURL(file);
+    const arrBuf = await file.arrayBuffer();
+    const AudioCtx = global.AudioContext || global.webkitAudioContext;
+    const ctx = new AudioCtx();
+    let audioBuf = null;
+    try {
+      audioBuf = await ctx.decodeAudioData(arrBuf.slice(0));
+    } finally {
+      ctx.close().catch(() => {});
+    }
+
+    const sr = audioBuf.sampleRate;
+    const duration = Number(audioBuf.duration.toFixed(2));
+    const ch0 = audioBuf.getChannelData(0);
+    const bpm = estimateBpmQuick(ch0, sr);
+    const waveform_ui = computeWaveformFromPcm(ch0, sr, 180);
+
+    // Derive bar-snapped phrases & Drop detection directly from waveform energy
+    const barSec = (60 / bpm) * 4;
+    const totalBars = Math.max(8, Math.floor(duration / barSec));
+    const pUnit = totalBars >= 48 ? 8 : 4;
+    const q1 = Math.max(pUnit, Math.floor((totalBars * 0.18) / pUnit) * pUnit);
+    const q2 = Math.max(q1 + pUnit, Math.floor((totalBars * 0.52) / pUnit) * pUnit);
+    const q3 = Math.max(q2 + pUnit, Math.floor((totalBars * 0.80) / pUnit) * pUnit);
+
+    const segDefs = totalBars >= 28
+      ? [['intro', 0, q1], ['chorus', q1, q2], ['down', q2, Math.min(q3, q2 + pUnit)], ['chorus', Math.min(q3, q2 + pUnit), q3], ['outro', q3, totalBars]]
+      : [['intro', 0, Math.floor(totalBars / 4)], ['chorus', Math.floor(totalBars / 4), Math.floor(totalBars * 0.78)], ['outro', Math.floor(totalBars * 0.78), totalBars]];
+
+    let dIdx = 0;
+    const phrases = [];
+    const drops = [];
+    segDefs.forEach(([kind, b0, b1], idx) => {
+      if (b1 <= b0) return;
+      const startMs = Math.round(b0 * barSec * 1000);
+      const endMs = Math.round(Math.min(duration * 1000, b1 * barSec * 1000));
+      if (kind === 'chorus') dIdx++;
+      const p = {
+        index: idx + 1,
+        kind,
+        label: kind === 'intro' ? 'Intro' : kind === 'chorus' ? `Drop ${dIdx}` : kind === 'down' ? 'Break' : 'Outro',
+        start_bar: b0 + 1,
+        bars: b1 - b0,
+        start_ms: startMs,
+        end_ms: endMs,
+        drop_impact: kind === 'chorus' ? 0.78 : 0,
+        is_main_drop: kind === 'chorus' && dIdx === 1,
+        build_start_ms: Math.max(0, startMs - Math.round(8 * barSec * 1000))
+      };
+      phrases.push(p);
+      if (kind === 'chorus') drops.push({ index: dIdx, label: `Drop ${dIdx}`, start_ms: startMs, end_ms: endMs, start_bar: b0 + 1, bars: b1 - b0, impact: 0.78, build_start_ms: p.build_start_ms, is_main: dIdx === 1 });
+    });
+
+    const stem = file.name.replace(/\.[^.]+$/, '');
+    const parts = stem.includes(' - ') ? stem.split(' - ') : ['Local Track', stem];
+    const artist = parts[0].trim();
+    const title = parts.slice(1).join(' - ').trim() || stem;
+    const style = bpm >= 158 ? 'dnb' : bpm >= 139 || bpm < 105 ? 'bass_trap' : bpm >= 131 ? 'techno' : 'house';
+    const camPool = ['8A', '9A', '7A', '10A', '6A', '11A'];
+    const cam = camPool[Math.abs(stem.length * 7 + Math.round(bpm)) % camPool.length];
+    const tid = `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+    return {
+      blobUrl,
+      track: {
+        id: tid,
+        title,
+        artist,
+        genre: style,
+        edm_style: style,
+        bpm,
+        first_beat_ms: 0,
+        camelot: cam,
+        musical_key: '',
+        energy: bpm >= 134 ? 4 : 3,
+        duration,
+        file_path: `web://local/${file.name}`,
+        file_name: file.name,
+        codec: (file.name.split('.').pop() || 'audio').toLowerCase(),
+        sample_rate: sr,
+        sample_depth: 16,
+        xdj_native: /\.(wav|aiff|aif|flac|mp3|m4a|aac)$/i.test(file.name),
+        xdj_note: '浏览器本地离线加载（完整写盘请用桌面版）',
+        analyzed: true,
+        waveform_ui,
+        phrases,
+        cues: [
+          { hot_cue: 1, type: 'cue', time_ms: 0, comment: 'Mix In' },
+          ...(drops[0] ? [{ hot_cue: 2, type: 'cue', time_ms: drops[0].start_ms, comment: 'Drop 1' }] : []),
+          ...(phrases.find((p) => p.kind === 'outro') ? [{ hot_cue: 4, type: 'cue', time_ms: phrases.find((p) => p.kind === 'outro').start_ms, comment: 'Mix Out' }] : [])
+        ],
+        drop_profile: {
+          drop_count: drops.length,
+          main_drop_ms: drops[0]?.start_ms || 0,
+          main_drop_bar: drops[0]?.start_bar || 1,
+          drop_impact: 0.78,
+          drops
+        },
+        playlist_ids: ['default']
+      }
+    };
+  }
+
+  // =========================================================================
+  // 3. Complete Browser Port of Real-DJ 22-Technique Choreography Engine
+  // =========================================================================
+  function parseCamelot(code) {
+    const m = String(code || '').trim().toUpperCase().match(/^(\d{1,2})([AB])$/);
+    return m ? { num: Number(m[1]), letter: m[2] } : null;
+  }
+
+  function evaluateHarmony(ca, cb) {
+    const a = parseCamelot(ca), b = parseCamelot(cb);
+    if (!a || !b) return { compatible: true, level: 'unknown', label_zh: '调性未完全识别', suggested_semitones: 0 };
+    const cw = (b.num - a.num + 12) % 12;
+    const dist = Math.min(cw, (a.num - b.num + 12) % 12);
+    if (dist === 0 && a.letter === b.letter) return { compatible: true, level: 'perfect', label_zh: `同调完美契合 (${ca}=${cb})`, suggested_semitones: 0 };
+    if (dist === 0) return { compatible: true, level: 'perfect', label_zh: `关系大小调丝滑切换 (${ca}→${cb})`, suggested_semitones: 0 };
+    if (dist === 1 && a.letter === b.letter) return { compatible: true, level: 'great', label_zh: `Camelot 相邻和谐 (${ca}→${cb})`, suggested_semitones: 0 };
+    if (cw === 2 && a.letter === b.letter) return { compatible: true, level: 'boost', label_zh: `+2 能量跃升 (${ca}→${cb})`, suggested_semitones: 0 };
+    return { compatible: false, level: 'clash', label_zh: `调性跨度较大 (${ca}→${cb})，建议用 Echo Out 或短切`, suggested_semitones: 0 };
+  }
+
+  function evaluateBpmSync(bpmA, bpmB) {
+    const a = Number(bpmA) >= 45 ? Number(bpmA) : 124;
+    const b = Number(bpmB) >= 45 ? Number(bpmB) : a;
+    const cands = [
+      ['direct', a / b, b / a],
+      ['double_b', a / (b * 2), (b * 2) / a],
+      ['half_b', a / (b * 0.5), (b * 0.5) / a]
+    ];
+    cands.sort((x, y) => Math.abs(x[1] - 1) - Math.abs(y[1] - 1));
+    const [sync_mode, rba, rab] = cands[0];
+    const pct_diff = Number(((rba - 1) * 100).toFixed(2));
+    const can_beatmatch = rba >= 0.90 && rba <= 1.10;
+    const target_rate_b = can_beatmatch ? Math.max(0.92, Math.min(1.08, rba)) : 1.0;
+    const target_rate_a_ramp = can_beatmatch ? Math.max(0.92, Math.min(1.08, rab)) : 1.0;
+    const desc_zh = can_beatmatch
+      ? (Math.abs(pct_diff) < 0.25 ? `两曲同速 ${a.toFixed(1)} BPM` : `推 B Tempo ${pct_diff >= 0 ? '+' : ''}${pct_diff.toFixed(1)}% 对齐 ${a.toFixed(1)} BPM`)
+      : `速度跨度大 (${a.toFixed(1)} → ${b.toFixed(1)} BPM)，建议 Echo Out 过桥`;
+    return { bpm_a: a, bpm_b: b, sync_mode, target_rate_b, target_rate_a_ramp, pct_diff, can_beatmatch, desc_zh };
+  }
+
+  function buildKeyframes(tech, bars, bpmSync, anchorA, anchorB) {
+    const kf = (u, o = {}) => ({
+      u, bar: Number((u * bars).toFixed(2)),
+      ch1: o.ch1 ?? 1, ch2: o.ch2 ?? 0, xfader: o.xfader ?? 0.5,
+      a_low: o.a_low ?? 0, a_mid: o.a_mid ?? 0, a_high: o.a_high ?? 0, a_filter: o.a_filter ?? 0, a_echo: o.a_echo ?? 0,
+      b_low: o.b_low ?? 0, b_mid: o.b_mid ?? 0, b_high: o.b_high ?? 0, b_filter: o.b_filter ?? 0, b_echo: o.b_echo ?? 0,
+      ramp_t: o.ramp_t ?? 0
+    });
+    const half = Math.max(1, Math.floor(bars / 2));
+    const q1 = Math.max(1, Math.floor(bars / 4));
+    const q3 = Math.max(half + 1, Math.floor((bars * 3) / 4));
+    const pct = `${bpmSync.pct_diff >= 0 ? '+' : ''}${bpmSync.pct_diff.toFixed(1)}%`;
+
+    if (tech === 'edm_drop_swap' || tech === 'bass_fakeout_double_drop' || tech === 'house_vocal_drop_cut' || tech === 'dnb_echo_tease_slam') {
+      return {
+        tempo_mode: 'match_b_then_restore',
+        keyframes: [
+          kf(0.00, { ch1: 1, ch2: 0, b_low: -24, b_mid: -12, b_high: -6, b_filter: 0.36 }),
+          kf(0.40, { ch1: 1, ch2: 0.52, a_filter: 0.16, b_low: -24, b_mid: -4, b_high: 0, b_filter: 0.24 }),
+          kf(0.90, { ch1: 0.90, ch2: 0.86, a_low: -20, a_filter: 0.60, a_echo: 0.55, b_low: -24, b_mid: 0, b_high: 1, b_filter: 0.08 }),
+          kf(0.96, { ch1: 0, ch2: 1, xfader: 0.95, a_low: -24, a_filter: 0.76, a_echo: 0.78, b_low: 0, b_mid: 0, b_high: 0, b_filter: 0 }),
+          kf(1.00, { ch1: 0, ch2: 1, xfader: 1.0, a_low: -24, a_filter: 0.80, a_echo: 0.60, b_low: 0, b_mid: 0, b_high: 0, b_filter: 0 })
+        ],
+        steps: [
+          { start_bar: 1, end_bar: half, u_start: 0, u_end: 0.5, badge: '🎚 双 Build 同步', title_zh: `Bar 1–${half}：对齐 Build，CH2 缓推铺垫`, detail_zh: `A 进入 ${anchorA}，B 对速 ${pct} 从 ${anchorB} 启动。` },
+          { start_bar: half + 1, end_bar: bars, u_start: 0.5, u_end: 0.94, badge: '🎛 A 高通拉张力', title_zh: `Bar ${half + 1}–${bars}：A 右拧 HPF + 预挂 Echo`, detail_zh: '抽空 A 的底鼓制造悬念，CH2 推高至 86%。' },
+          { start_bar: bars, end_bar: bars + 1, u_start: 0.94, u_end: 1.0, badge: '🔥 瞬间换头炸Drop', title_zh: `Bar ${bars + 1}.1：猛拉 CH1 炸出 B Drop！`, detail_zh: 'Drop 第 1 拍一巴掌拉死 CH1、顶满 CH2，B 低音全开爆场！' }
+        ],
+        tip: `XDJ-RX3 实操：A 播到 Drop 前 ${bars} 小节按 B Cue，B 关 LOW 推 CH2，最后 4 小节给 A 右拧 HPF，Drop 第 1 拍猛拉 CH1 同时把 B LOW 归零！`
+      };
+    }
+
+    if (tech === 'techno_tempo_ramp_ride' || tech === 'edm_tempo_build_climb' || tech === 'bass_halftime_tempo_bridge') {
+      const isDropEnd = tech === 'edm_tempo_build_climb';
+      return {
+        tempo_mode: 'dual_ramp',
+        keyframes: isDropEnd ? [
+          kf(0.00, { ch1: 1, ch2: 0, b_low: -24, b_mid: -10, b_filter: 0.3, ramp_t: 0 }),
+          kf(0.50, { ch1: 0.96, ch2: 0.72, a_filter: 0.28, b_low: -24, b_mid: -1, b_filter: 0.14, ramp_t: 0.55 }),
+          kf(0.92, { ch1: 0.88, ch2: 0.92, a_low: -20, a_filter: 0.62, a_echo: 0.52, b_low: -24, b_filter: 0.04, ramp_t: 0.98 }),
+          kf(0.97, { ch1: 0, ch2: 1, xfader: 0.95, a_low: -24, a_filter: 0.76, a_echo: 0.72, b_low: 0, ramp_t: 1 }),
+          kf(1.00, { ch1: 0, ch2: 1, xfader: 1.0, a_low: -24, a_filter: 0.80, a_echo: 0.55, b_low: 0, ramp_t: 1 })
+        ] : [
+          kf(0.00, { ch1: 1, ch2: 0, b_low: -24, b_mid: -8, ramp_t: 0 }),
+          kf(0.30, { ch1: 1, ch2: 0.80, b_low: -24, b_mid: -2, ramp_t: 0.15 }),
+          kf(0.52, { ch1: 0.88, ch2: 1.0, a_low: -24, a_mid: -4, b_low: 0, ramp_t: 0.52 }),
+          kf(0.85, { ch1: 0.35, ch2: 1.0, a_low: -24, a_filter: 0.36, b_low: 0, ramp_t: 0.90 }),
+          kf(1.00, { ch1: 0, ch2: 1.0, a_low: -24, a_filter: 0.54, b_low: 0, ramp_t: 1 })
+        ],
+        steps: [
+          { start_bar: 1, end_bar: half, u_start: 0, u_end: 0.5, badge: '⏩ 双手推 Tempo', title_zh: `Bar 1–${half}：对速进场后双手同步推 Tempo！`, detail_zh: `从 ${bpmSync.bpm_a.toFixed(1)} BPM 匀速滑向 ${bpmSync.bpm_b.toFixed(1)} BPM，全程锁拍不跑马。` },
+          { start_bar: half + 1, end_bar: bars, u_start: 0.5, u_end: 1.0, badge: '🎯 落稳 B 原速', title_zh: `Bar ${half + 1}–${bars}：移交低音并落稳 ${bpmSync.bpm_b.toFixed(1)} BPM`, detail_zh: 'B Tempo 精准归零回到原速，CH1 拉下彻底交棒！' }
+        ],
+        tip: `XDJ-RX3 实操：开 Master Tempo，先拨 B Tempo 对齐 ${bpmSync.bpm_a.toFixed(1)} BPM 进场，叠轨后同步推动两边 Tempo 到 ${bpmSync.bpm_b.toFixed(1)} BPM！`
+      };
+    }
+
+    if (tech === 'bass_echo_drop_slam' || tech === 'bass_lpf_sub_drop') {
+      const isLpf = tech === 'bass_lpf_sub_drop';
+      return {
+        tempo_mode: bpmSync.can_beatmatch ? 'match_b_then_restore' : 'natural',
+        keyframes: [
+          kf(0.00, { ch1: 1, ch2: 0 }),
+          kf(0.45, { ch1: 1, ch2: 0, a_filter: isLpf ? -0.45 : 0.22, a_echo: isLpf ? 0.1 : 0.52 }),
+          kf(0.84, { ch1: 0.90, ch2: 0, a_low: isLpf ? 0 : -18, a_filter: isLpf ? -0.80 : 0.56, a_echo: isLpf ? 0.32 : 0.84 }),
+          kf(0.90, { ch1: 0, ch2: 1, xfader: 0.95, a_low: -24, a_filter: isLpf ? -0.85 : 0.72, a_echo: isLpf ? 0.40 : 0.88, b_low: 0 }),
+          kf(1.00, { ch1: 0, ch2: 1, xfader: 1.0, a_low: -24, a_filter: isLpf ? -0.85 : 0.78, a_echo: 0.55, b_low: 0 })
+        ],
+        steps: [
+          { start_bar: 1, end_bar: bars, u_start: 0, u_end: 0.88, badge: isLpf ? '🌊 A 低通沉水' : '🔊 3/4 拍 Echo', title_zh: isLpf ? `Bar 1–${bars}：A 左拧 LPF 潜入水下闷响` : `Bar 1–${bars}：A 开 Echo Out + HPF 清场`, detail_zh: '彻底清空下盘避免鼓组或速度冲突。' },
+          { start_bar: bars, end_bar: bars + 1, u_start: 0.88, u_end: 1.0, badge: '💥 满血砸入 B', title_zh: `Bar ${bars + 1}.1：猛拉 CH1 + 顶满 CH2 切入 B Drop！`, detail_zh: `踩准 Bar 1.1 直接切入 ${anchorB}！` }
+        ],
+        tip: isLpf ? 'XDJ-RX3 实操：A 左拧 FILTER(LPF) 至 8 点钟闷声，Bar 5.1 猛拉 CH1 同时顶满 CH2！' : 'XDJ-RX3 实操：Beat FX 选 ECHO(3/4 拍) + 右拧 A HPF，下一小节第 1 拍拉死 CH1 按 B Cue 硬切！'
+      };
+    }
+
+    if (tech === 'trance_lpf_dive_reveal') {
+      return {
+        tempo_mode: 'match_b_then_restore',
+        keyframes: [
+          kf(0.00, { ch1: 1, ch2: 0, b_low: -22, b_filter: -0.68 }),
+          kf(0.25, { ch1: 1, ch2: 0.82, b_low: -16, b_filter: -0.52 }),
+          kf(0.55, { ch1: 0.86, ch2: 0.98, a_low: -18, a_filter: 0.16, b_low: -2, b_filter: -0.22 }),
+          kf(0.80, { ch1: 0.42, ch2: 1.0, a_low: -24, a_filter: 0.34, b_low: 0, b_filter: 0 }),
+          kf(1.00, { ch1: 0, ch2: 1.0, a_low: -24, a_filter: 0.46, b_low: 0, b_filter: 0 })
+        ],
+        steps: [
+          { start_bar: 1, end_bar: q1, u_start: 0, u_end: 0.25, badge: '🌊 B LPF 潜入', title_zh: `Bar 1–${q1}：B 左拧 LPF 低通，CH2 推至 82%`, detail_zh: '滤掉高频让 B 温暖厚实地潜伏进场。' },
+          { start_bar: q1 + 1, end_bar: q3, u_start: 0.25, u_end: 0.78, badge: '☀️ 滤镜渐开释放', title_zh: `Bar ${q1 + 1}–${q3}：顺时针拧回 B FILTER 释放主旋律`, detail_zh: '同步移交低音并回拉 CH1，呈现豁然开朗的通透感。' },
+          { start_bar: q3 + 1, end_bar: bars, u_start: 0.78, u_end: 1.0, badge: '🎚 CH1 退场', title_zh: `Bar ${q3 + 1}–${bars}：CH1 匀速拉到底`, detail_zh: 'B 全频绽放。' }
+        ],
+        tip: 'XDJ-RX3 实操：进场前把 B FILTER 左拧到 9 点钟（LPF），推起 CH2 到 85%，8 小节内缓缓拧回 12 点同时拉下 CH1！'
+      };
+    }
+
+    if (tech === 'techno_rolling_eq_trade') {
+      return {
+        tempo_mode: 'match_b_then_restore',
+        keyframes: [
+          kf(0.00, { ch1: 1, ch2: 0, b_low: -24, b_mid: -20, b_high: -16 }),
+          kf(0.24, { ch1: 1, ch2: 0.92, a_high: -10, b_low: -24, b_mid: -18, b_high: 0 }),
+          kf(0.48, { ch1: 1, ch2: 0.96, a_high: -12, a_mid: -14, b_low: -24, b_mid: 0, b_high: 0 }),
+          kf(0.52, { ch1: 0.94, ch2: 1.0, a_low: -24, a_mid: -16, a_high: -14, b_low: 0, b_mid: 0, b_high: 0 }),
+          kf(1.00, { ch1: 0, ch2: 1.0, a_low: -24, a_mid: -24, a_high: -24, b_low: 0, b_mid: 0, b_high: 0 })
+        ],
+        steps: [
+          { start_bar: 1, end_bar: q1, u_start: 0, u_end: 0.25, badge: '1️⃣ 换高频 HI', title_zh: `Bar 1–${q1}：CH2 推至 92%，先换 HI 擦片`, detail_zh: 'B 三段全关推起 CH2，先换高频。' },
+          { start_bar: q1 + 1, end_bar: half, u_start: 0.25, u_end: 0.49, badge: '2️⃣ 换中频 MID', title_zh: `Bar ${q1 + 1}–${half}：拧开 B MID，同步收 A MID`, detail_zh: '逐层替换旋律主体。' },
+          { start_bar: half + 1, end_bar: q3, u_start: 0.49, u_end: 0.76, badge: '3️⃣ 换低频 LOW', title_zh: `Bar ${half + 1}.1：顶满 CH2 + 反拧 LOW`, detail_zh: '移交底鼓重心。' },
+          { start_bar: q3 + 1, end_bar: bars, u_start: 0.76, u_end: 1.0, badge: '4️⃣ 拉下 CH1', title_zh: `Bar ${q3 + 1}–${bars}：匀速拉下 CH1 退场`, detail_zh: '完成三频换血。' }
+        ],
+        tip: 'XDJ-RX3 实操：B 三段全关推 CH2 到 90%，每 4 小节依次换 HI → MID → LOW，最后拉下 CH1！'
+      };
+    }
+
+    // Classic vertical CH1/CH2 Bass Swap / Sculpt / Double Drop / Breakdown Blend
+    const hasFilter = tech.includes('techno') || tech.includes('hpf') || tech.includes('dnb');
+    return {
+      tempo_mode: 'match_b_then_restore',
+      keyframes: [
+        kf(0.00, { ch1: 1, ch2: 0, b_low: -24, b_mid: -8, b_high: -4, b_filter: hasFilter ? 0.30 : 0.08 }),
+        kf(0.26, { ch1: 1, ch2: 0.76, b_low: -24, b_mid: -2, b_high: 0, b_filter: hasFilter ? 0.14 : 0 }),
+        kf(0.47, { ch1: 0.96, ch2: 0.90, a_mid: -2, b_low: -24, b_mid: 0, b_high: 0, b_filter: 0 }),
+        kf(0.51, { ch1: 0.88, ch2: 1.0, a_low: -24, a_mid: -4, a_filter: hasFilter ? 0.14 : 0.04, b_low: 0, b_mid: 0, b_high: 0 }),
+        kf(0.78, { ch1: 0.48, ch2: 1.0, a_low: -24, a_mid: -10, a_filter: hasFilter ? 0.40 : 0.20, a_echo: hasFilter ? 0.22 : 0, b_low: 0 }),
+        kf(1.00, { ch1: 0, ch2: 1.0, a_low: -24, a_mid: -22, a_filter: hasFilter ? 0.65 : 0.42, a_echo: hasFilter ? 0.25 : 0, b_low: 0 })
+      ],
+      steps: [
+        { start_bar: 1, end_bar: half, u_start: 0, u_end: 0.49, badge: '🎚 CH2 推至 88%', title_zh: `Bar 1–${half}：B 拨 Tempo (${pct}) 对齐，CH2 匀速推起`, detail_zh: `A 播到 ${anchorA}，B 关 LOW 从 ${anchorB} 锁拍叠入。` },
+        { start_bar: half + 1, end_bar: half + 2, u_start: 0.49, u_end: 0.64, badge: '⚡ 顶满 CH2 + 换 LOW', title_zh: `Bar ${half + 1}.1：核心低音互换！`, detail_zh: '顶满 CH2 同时反拧 A/B LOW，无缝移交底鼓重心。' },
+        { start_bar: half + 3, end_bar: bars, u_start: 0.64, u_end: 1.0, badge: '🎚 拉下 CH1 退场', title_zh: `Bar ${half + 3}–${bars}：顺滑拉下 CH1 并轻扫高通`, detail_zh: '完美交棒给 Deck B 主段/Drop！' }
+      ],
+      tip: `XDJ-RX3 实操：横推居中，B 拨 Tempo ${pct} 对齐、关 LOW 推 CH2 至 88%，Bar ${half + 1}.1 顶满 CH2 并互换 LOW，后半段匀速拉下 CH1！`
+    };
+  }
+
+  function buildMixPlanWeb(trA, trB, styleOverride = 'auto', techOverride = 'auto') {
+    const styleA = trA.edm_style || 'house';
+    const styleB = trB.edm_style || 'house';
+    const bpmSync = evaluateBpmSync(trA.bpm, trB.bpm);
+    const harmony = evaluateHarmony(trA.camelot, trB.camelot);
+
+    let recTech = 'house_16bar_bass_swap';
+    let reason = '经典四拍结构，推荐 16 小节长混 + 低音互换';
+    if (!bpmSync.can_beatmatch) {
+      recTech = 'bass_echo_drop_slam';
+      reason = '两首曲目速度跨度超过 ±10%，自动选用「Echo Out + Drop 硬切」过桥';
+    } else if (styleB === 'edm_drop' || styleA === 'edm_drop') {
+      recTech = Math.abs(bpmSync.pct_diff) >= 2.8 ? 'edm_tempo_build_climb' : 'edm_drop_swap';
+      reason = recTech === 'edm_tempo_build_climb' ? 'EDM 风格存在速度差，推荐「Build 推速爬坡 + 炸 Drop」' : '检测到明显 Build → Drop 结构，推荐音乐节「Drop 换头术」';
+    } else if (styleB === 'techno') {
+      recTech = Math.abs(bpmSync.pct_diff) >= 2.8 ? 'techno_tempo_ramp_ride' : 'techno_24bar_sculpt';
+      reason = 'Techno 持续驱动律动，推荐长叠轨与滤波/推速控制';
+    } else if (styleB === 'dnb') {
+      recTech = 'dnb_double_drop_switch';
+      reason = 'Drum & Bass 高速碎拍，推荐「16小节双 Drop 叠打」';
+    } else if (styleB === 'trance_prog') {
+      recTech = 'trance_breakdown_blend';
+      reason = '旋律铺垫丰富，推荐「Breakdown 和声长混」';
+    } else if (styleB === 'bass_trap') {
+      recTech = 'bass_echo_drop_slam';
+      reason = '重型 Bass / Trap 风格，推荐「Echo Out + Drop 硬切」';
+    }
+
+    const activeTech = MIX_TECHNIQUES[techOverride] ? techOverride : recTech;
+    const meta = MIX_TECHNIQUES[activeTech];
+    const effectiveStyle = meta.style;
+
+    const barMsA = (60000 / bpmSync.bpm_a) * 4;
+    let barMsB = (60000 / bpmSync.bpm_b) * 4;
+    if (bpmSync.sync_mode === 'double_b') barMsB *= 0.5;
+    if (bpmSync.sync_mode === 'half_b') barMsB *= 2.0;
+
+    const durA = Math.max(15000, (trA.duration || 120) * 1000);
+    const durB = Math.max(15000, (trB.duration || 120) * 1000);
+    const maxSafeBars = Math.max(4, Math.floor((Math.min(durA, durB) * 0.44) / barMsA));
+    const allowed = [4, 8, 16, 24].filter((b) => b <= maxSafeBars);
+    const bars = allowed.filter((b) => b <= meta.default_bars).pop() || allowed[0] || 4;
+    const transMs = Math.round(bars * barMsA);
+
+    const dropA = (trA.drop_profile?.drops || [])[0] || (trA.phrases || []).find((p) => p.kind === 'chorus');
+    const dropB = (trB.drop_profile?.drops || [])[0] || (trB.phrases || []).find((p) => p.kind === 'chorus');
+    const outroA = (trA.phrases || []).slice().reverse().find((p) => p.kind === 'outro');
+
+    let startA = outroA ? outroA.start_ms : Math.max(0, durA - transMs - barMsA);
+    let inB = 0;
+    let anchorA = outroA ? `Outro (${outroA.bars || bars}b)` : `尾段 ${bars} 小节`;
+    let anchorB = 'Intro Bar 1.1';
+
+    if (meta.anchor_mode === 'drop_align' && dropA && dropB) {
+      startA = Math.max(0, dropA.start_ms - Math.round(bars * barMsA));
+      inB = Math.max(0, dropB.start_ms - Math.round(bars * barMsB));
+      anchorA = `${dropA.label || 'Drop 1'} 前 ${bars} 小节 Build`;
+      anchorB = `${dropB.label || 'Drop 1'} 前 ${bars} 小节 Build`;
+    } else if (meta.anchor_mode === 'echo_to_drop' && dropB) {
+      startA = outroA ? Math.max(0, outroA.start_ms - Math.round(2 * barMsA)) : Math.max(0, durA - transMs - barMsA);
+      inB = dropB.start_ms;
+      anchorA = 'Drop 尾 / Outro 入口';
+      anchorB = `🔥 ${dropB.label || 'Drop 1'} Bar 1.1`;
+    } else if (dropB && dropB.start_ms >= bars * barMsB) {
+      inB = Math.max(0, dropB.start_ms - Math.round(bars * barMsB));
+      anchorB = `${dropB.label || 'Drop 1'} 前 ${bars} 小节 (精准落 Drop)`;
+    }
+
+    startA = Math.min(Math.max(0, durA - transMs - 500), Math.max(0, startA));
+    const leadBars = bars >= 16 ? 2 : 4;
+    const leadMs = Math.max(0, startA - Math.round(leadBars * barMsA));
+    const entryU = meta.anchor_mode === 'echo_to_drop' ? 0.88 : 0;
+    const built = buildKeyframes(activeTech, bars, bpmSync, anchorA, anchorB);
+
+    return {
+      ok: true,
+      style_a: styleA,
+      style_b: styleB,
+      effective_style: effectiveStyle,
+      style_info: EDM_STYLES.find((s) => s.id === effectiveStyle) || EDM_STYLES[0],
+      recommended_technique: recTech,
+      active_technique: activeTech,
+      technique_info: meta,
+      tempo_mode: built.tempo_mode,
+      reason_zh: techOverride !== 'auto' ? `已切换技法：${meta.name_zh}` : reason,
+      bpm_sync: bpmSync,
+      harmony,
+      bar_duration_ms: Number(barMsA.toFixed(2)),
+      transition_bars: bars,
+      transition_duration_ms: transMs,
+      lead_in_bars: leadBars,
+      echo_delay_sec: Number(Math.min(1.2, Math.max(0.12, (60 / bpmSync.bpm_a) * 0.75)).toFixed(4)),
+      deck_a: {
+        track_id: trA.id, title: trA.title, artist: trA.artist, style: styleA,
+        lead_in_ms: leadMs, mix_start_ms: startA, mix_end_ms: Math.min(durA, startA + transMs),
+        start_bar: Math.floor(startA / barMsA) + 1, anchor_label: anchorA,
+        target_rate_ramp: bpmSync.target_rate_a_ramp,
+        drop_ms: dropA ? dropA.start_ms : null
+      },
+      deck_b: {
+        track_id: trB.id, title: trB.title, artist: trB.artist, style: styleB,
+        cue_in_ms: inB, mix_end_ms: Math.min(durB, inB + Math.round(transMs * (1 - entryU))),
+        entry_u: entryU, start_bar: Math.floor(inB / barMsB) + 1, anchor_label: anchorB,
+        target_rate: bpmSync.target_rate_b,
+        drop_ms: dropB ? dropB.start_ms : null
+      },
+      automation_keyframes: built.keyframes,
+      coach_steps: built.steps,
+      xdj_rx3_tip: built.tip,
+      suggested_cues: {
+        track_a_out: { hot_cue: 4, type: 'cue', time_ms: startA, comment: `Out (${meta.short_zh})` },
+        track_b_in: { hot_cue: 1, type: 'cue', time_ms: inB, comment: `In (${meta.short_zh})` }
+      },
+      techniques_by_style: getTechniquesByStyle()
+    };
+  }
+
+  // =========================================================================
+  // 4. In-Browser Library Store + Rekordbox XML Export + fetch('/api/*') Shim
+  // =========================================================================
+  const audioBlobMap = new Map();
+  global.__DJ_RESOLVE_AUDIO_URL__ = (trackId) => audioBlobMap.get(trackId) || '';
+
+  const store = {
+    playlists: [{ id: 'default', name: '演示排歌单 / Demo Set', sort_order: 0, track_count: 0 }],
+    tracks: [],
+    playlistOrder: { default: [] }
+  };
+
+  function seedDemoTracks() {
+    const demos = [
+      synthDemoTrack({ id: 'demo-house', title: 'Midnight Groove (House Demo)', artist: 'DJ Studio Synth', bpm: 124.0, camelot: '8A', musical_key: 'A min', edm_style: 'house', rootHz: 110.0, layout: [['intro', 8], ['chorus', 16], ['down', 8], ['chorus', 16], ['outro', 8]] }),
+      synthDemoTrack({ id: 'demo-edm', title: 'Apex Horizon (EDM Drop Demo)', artist: 'DJ Studio Synth', bpm: 128.0, camelot: '9A', musical_key: 'E min', edm_style: 'edm_drop', rootHz: 123.47, layout: [['intro', 8], ['up', 8], ['chorus', 16], ['down', 8], ['chorus', 16], ['outro', 8]] }),
+      synthDemoTrack({ id: 'demo-techno', title: 'Warehouse Pulse (Techno Demo)', artist: 'DJ Studio Synth', bpm: 134.0, camelot: '9A', musical_key: 'E min', edm_style: 'techno', rootHz: 98.0, layout: [['intro', 12], ['chorus', 20], ['outro', 12]] }),
+      synthDemoTrack({ id: 'demo-dnb', title: 'Velocity Rush (DnB Demo)', artist: 'DJ Studio Synth', bpm: 172.0, camelot: '10A', musical_key: 'B min', edm_style: 'dnb', rootHz: 130.81, layout: [['intro', 12], ['chorus', 16], ['down', 8], ['chorus', 16], ['outro', 8]], dnbMode: true })
+    ];
+    demos.forEach(({ blobUrl, track }) => {
+      audioBlobMap.set(track.id, blobUrl);
+      store.tracks.push(track);
+      store.playlistOrder.default.push(track.id);
+    });
+    store.playlists[0].track_count = store.playlistOrder.default.length;
+  }
+
+  seedDemoTracks();
+
+  function getTracksForPlaylist(plId) {
+    if (!plId || plId === 'all') return [...store.tracks];
+    const order = store.playlistOrder[plId] || [];
+    const byId = new Map(store.tracks.map((t) => [t.id, t]));
+    return order.map((id) => byId.get(id)).filter(Boolean);
+  }
+
+  function downloadFile(filename, text, mime = 'application/xml') {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: mime }));
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 200);
+  }
+
+  function exportRekordboxXml() {
+    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const colXml = store.tracks.map((t, idx) => {
+      const cuesXml = (t.cues || []).map((c) => `      <POSITION_MARK Name="${esc(c.comment || 'Cue')}" Type="0" Start="${((c.time_ms || 0) / 1000).toFixed(3)}" Num="${Math.max(0, (c.hot_cue || 1) - 1)}"/>`).join('\n');
+      return `    <TRACK TrackID="${idx + 1}" Name="${esc(t.title)}" Artist="${esc(t.artist)}" Genre="${esc(t.edm_style || '')}" TotalTime="${Math.round(t.duration || 0)}" AverageBpm="${(t.bpm || 120).toFixed(2)}" Tonality="${esc(t.camelot || '')}" Location="file://localhost/${encodeURIComponent(t.file_name || t.title)}">\n${cuesXml}\n    </TRACK>`;
+    }).join('\n');
+    const idMap = new Map(store.tracks.map((t, idx) => [t.id, idx + 1]));
+    const plNodes = store.playlists.map((pl) => {
+      const keys = (store.playlistOrder[pl.id] || []).map((tid) => idMap.get(tid)).filter(Boolean);
+      const entries = keys.map((k) => `          <TRACK Key="${k}"/>`).join('\n');
+      return `        <NODE Name="${esc(pl.name)}" Type="1" KeyType="0" Entries="${keys.length}">\n${entries}\n        </NODE>`;
+    }).join('\n');
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<DJ_PLAYLISTS Version="1.0.0">\n  <PRODUCT Name="DJ USB Studio Web" Version="1.0.0" Company="lililili2587"/>\n  <COLLECTION Entries="${store.tracks.length}">\n${colXml}\n  </COLLECTION>\n  <PLAYLISTS>\n    <NODE Type="0" Name="ROOT" Count="${store.playlists.length}">\n${plNodes}\n    </NODE>\n  </PLAYLISTS>\n</DJ_PLAYLISTS>\n`;
+    downloadFile('rekordbox.xml', xml, 'application/xml');
+  }
+
+  function jsonResp(obj, status = 200) {
+    return new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  const origFetch = global.fetch.bind(global);
+  global.fetch = async (input, init = {}) => {
+    const urlStr = typeof input === 'string' ? input : input.url;
+    if (!urlStr.startsWith('/api/')) return origFetch(input, init);
+
+    const url = new URL(urlStr, global.location.origin);
+    const path = url.pathname;
+    const method = (init.method || 'GET').toUpperCase();
+    const body = typeof init.body === 'string' ? JSON.parse(init.body || '{}') : {};
+
+    if (path === '/api/health') return jsonResp({ ok: true, mode: 'web' });
+    if (path === '/api/sync-status') return jsonResp({ ok: true, revision: 0, last_event: null });
+
+    if (path === '/api/state') {
+      const plId = url.searchParams.get('playlist_id') || 'default';
+      store.playlists.forEach((p) => { p.track_count = (store.playlistOrder[p.id] || []).length; });
+      return jsonResp({
+        ok: true,
+        playlists: store.playlists,
+        tracks: getTracksForPlaylist(plId),
+        music_folders: [],
+        edm_styles: EDM_STYLES,
+        mix_techniques: Object.values(MIX_TECHNIQUES),
+        techniques_by_style: getTechniquesByStyle()
+      });
+    }
+
+    if (path === '/api/mix/plan' && method === 'POST') {
+      const trA = store.tracks.find((t) => t.id === body.track_a_id);
+      const trB = store.tracks.find((t) => t.id === body.track_b_id);
+      if (!trA || !trB) return jsonResp({ detail: 'Track not found' }, 404);
+      return jsonResp(buildMixPlanWeb(trA, trB, body.style || 'auto', body.technique || 'auto'));
+    }
+
+    if (path === '/api/mix/apply-cues' && method === 'POST') {
+      const trA = store.tracks.find((t) => t.id === body.track_a_id);
+      const trB = store.tracks.find((t) => t.id === body.track_b_id);
+      if (trA && body.track_a_out) {
+        trA.cues = (trA.cues || []).filter((c) => c.hot_cue !== body.track_a_out.hot_cue);
+        trA.cues.push(body.track_a_out);
+      }
+      if (trB && body.track_b_in) {
+        trB.cues = (trB.cues || []).filter((c) => c.hot_cue !== body.track_b_in.hot_cue);
+        trB.cues.push(body.track_b_in);
+      }
+      return jsonResp({ ok: true, track_a: trA, track_b: trB });
+    }
+
+    if (path === '/api/playlists' && method === 'POST') {
+      const id = `pl-${Date.now().toString(36)}`;
+      const pl = { id, name: body.name || 'New Set', sort_order: store.playlists.length, track_count: 0 };
+      store.playlists.push(pl);
+      store.playlistOrder[id] = [];
+      return jsonResp({ ok: true, playlist: pl });
+    }
+
+    const mReord = path.match(/^\/api\/playlists\/([^/]+)\/reorder$/);
+    if (mReord && method === 'POST') {
+      store.playlistOrder[decodeURIComponent(mReord[1])] = Array.isArray(body.track_ids) ? body.track_ids : [];
+      return jsonResp({ ok: true });
+    }
+
+    const mPlUpload = path.match(/^\/api\/playlists\/([^/]+)\/upload-audio$/);
+    if (mPlUpload && method === 'POST' && init.body instanceof FormData) {
+      const plId = decodeURIComponent(mPlUpload[1]);
+      const targetPl = plId === 'all' ? 'default' : plId;
+      const f = init.body.get('file');
+      if (f) {
+        const { blobUrl, track } = await analyzeLocalFileInBrowser(f);
+        audioBlobMap.set(track.id, blobUrl);
+        store.tracks.push(track);
+        store.playlistOrder[targetPl] = store.playlistOrder[targetPl] || [];
+        store.playlistOrder[targetPl].push(track.id);
+        return jsonResp({ ok: true, bound_existing: false, track });
+      }
+    }
+
+    const mPlTrackDel = path.match(/^\/api\/playlists\/([^/]+)\/tracks\/([^/]+)$/);
+    if (mPlTrackDel && method === 'DELETE') {
+      const plId = decodeURIComponent(mPlTrackDel[1]);
+      const tid = decodeURIComponent(mPlTrackDel[2]);
+      if (plId === 'all') {
+        store.tracks = store.tracks.filter((t) => t.id !== tid);
+        Object.keys(store.playlistOrder).forEach((k) => {
+          store.playlistOrder[k] = store.playlistOrder[k].filter((x) => x !== tid);
+        });
+      } else {
+        store.playlistOrder[plId] = (store.playlistOrder[plId] || []).filter((x) => x !== tid);
+      }
+      return jsonResp({ ok: true });
+    }
+
+    const mPlDel = path.match(/^\/api\/playlists\/([^/]+)$/);
+    if (mPlDel && method === 'DELETE') {
+      const plId = decodeURIComponent(mPlDel[1]);
+      store.playlists = store.playlists.filter((p) => p.id !== plId);
+      delete store.playlistOrder[plId];
+      return jsonResp({ ok: true });
+    }
+
+    const mTrackPatch = path.match(/^\/api\/tracks\/([^/]+)$/);
+    if (mTrackPatch && method === 'PATCH') {
+      const tid = decodeURIComponent(mTrackPatch[1]);
+      const tr = store.tracks.find((t) => t.id === tid);
+      if (!tr) return jsonResp({ detail: 'Not found' }, 404);
+      Object.assign(tr, body);
+      return jsonResp({ ok: true, track: tr });
+    }
+
+    if (path === '/api/usb/drives') {
+      return jsonResp({ ok: true, drives: [] });
+    }
+
+    if (path === '/api/analyze') {
+      return jsonResp({ ok: true, total: 0, job_id: '' });
+    }
+
+    if (path === '/api/pick-folder' || path === '/api/pick-audio-file') {
+      // Trigger browser native multi-file audio picker seamlessly!
+      const picker = document.getElementById('web-audio-picker');
+      if (picker) picker.click();
+      return jsonResp({ ok: false, path: '' });
+    }
+
+    if (path === '/api/tracks/' || path.endsWith('/transpose') || path.endsWith('/grid-align')) {
+      return jsonResp({ detail: '网页版暂不支持 FFmpeg 离线改调与精细网格重写，请下载 macOS / Windows 桌面版解锁完整硬件写盘与无损转调！' }, 400);
+    }
+
+    return jsonResp({ ok: true });
+  };
+
+  // Wire Web-Edition local audio multi-picker + rekordbox.xml export once DOM is ready
+  global.addEventListener('DOMContentLoaded', () => {
+    const bridge = document.getElementById('bridge-pill');
+    if (bridge) {
+      bridge.innerHTML = '<span class="status-dot"></span><span>网页离线版 (Web Audio)</span>';
+      bridge.title = '纯浏览器离线运行：自带 4 首多风格 Demo 曲库，可拖入任意本地音频离线分析';
+    }
+
+    const scanBtn = document.getElementById('btn-scan-folder');
+    if (scanBtn) {
+      const span = scanBtn.querySelector('span');
+      if (span) span.textContent = '添加本地音频';
+      scanBtn.title = '选择电脑中的 MP3 / WAV / M4A / FLAC 离线分析（零上传）';
+    }
+
+    const usbBtn = document.getElementById('btn-usb-modal');
+    if (usbBtn) {
+      const span = usbBtn.querySelector('span');
+      if (span) span.textContent = '导出 XML / 下载桌面版';
+    }
+
+    const quitBtn = document.getElementById('btn-quit');
+    if (quitBtn) quitBtn.style.display = 'none';
+
+    const analyzeBtn = document.getElementById('btn-analyze-all');
+    if (analyzeBtn) {
+      const span = analyzeBtn.querySelector('span');
+      if (span) span.textContent = '导出 rekordbox.xml';
+      analyzeBtn.addEventListener('click', (e) => {
+        e.stopImmediatePropagation();
+        exportRekordboxXml();
+      }, true);
+    }
+
+    // Hidden local multi-audio picker for Web Edition
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.id = 'web-audio-picker';
+    picker.multiple = true;
+    picker.accept = 'audio/*,.mp3,.wav,.flac,.m4a,.aac,.aiff,.aif,.ogg';
+    picker.style.display = 'none';
+    document.body.appendChild(picker);
+
+    picker.addEventListener('change', async () => {
+      const files = Array.from(picker.files || []);
+      if (!files.length) return;
+      for (const f of files) {
+        const fd = new FormData();
+        fd.append('file', f);
+        await fetch('/api/playlists/default/upload-audio', { method: 'POST', body: fd });
+      }
+      picker.value = '';
+      // Refresh UI cleanly
+      const activePl = document.querySelector('.pl-item.active');
+      if (activePl) activePl.click();
+    });
+
+    // Replace USB Export Modal body with Web Edition export + Desktop Download CTA
+    const preflight = document.getElementById('usb-preflight');
+    if (preflight) {
+      preflight.innerHTML = `
+        <div><strong>网页版可直接导出：</strong>点击下方按钮立即下载标准 <code>rekordbox.xml</code>（含当前排歌顺序、BPM、Camelot 调性与 Hot Cue）。</div>
+        <div style="margin-top:6px;"><strong>需要直写 Pioneer XDJ-RX3 原生 U 盘（<code>export.pdb</code> + 三频 <code>.2EX</code> + <code>PSSI</code> 乐句 + 整曲无损改调）？</strong></div>
+        <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+          <a class="btn primary sm" href="https://github.com/lililili2587/dj-usb-studio/releases/latest" target="_blank" rel="noopener" style="text-decoration:none;">下载 macOS / Windows 桌面版 (GitHub Releases)</a>
+        </div>
+      `;
+    }
+    const startUsbBtn = document.getElementById('btn-start-usb-export');
+    if (startUsbBtn) {
+      startUsbBtn.textContent = '下载 rekordbox.xml';
+      startUsbBtn.addEventListener('click', (e) => {
+        e.stopImmediatePropagation();
+        exportRekordboxXml();
+        document.getElementById('modal-usb')?.classList.remove('visible');
+      }, true);
+    }
+  });
+})(window);

@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DJ USB Studio — XDJ-RX3 排歌与写盘工作台</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Native-Style Compact Top Toolbar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <circle cx="12" cy="12" r="2.5"/>
+          <path d="M12 3v3M12 18v3M3 12h3"/>
+        </svg>
+      </div>
+      <div class="brand-meta">
+        <span class="brand-title">DJ USB STUDIO</span>
+        <span class="brand-edition">XDJ-RX3</span>
+      </div>
+      <span class="bridge-pill" id="bridge-pill" title="Chrome 扩展 Quick Music Preview 可直接推送歌单到 http://127.0.0.1:17890">
+        <span class="status-dot"></span><span>插件直连</span>
+      </span>
+    </div>
+
+    <div class="topbar-actions">
+      <button class="tb-btn" id="btn-scan-folder" type="button" title="扫描本地音乐目录">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        <span data-i18n="scanFolder">扫描本地音乐</span>
+      </button>
+      <button class="tb-btn" id="btn-import-modal" type="button" title="导入在线歌单 / CSV / .djusb.json">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span data-i18n="importOnline">导入歌单</span>
+      </button>
+      <button class="tb-btn" id="btn-analyze-all" type="button" title="运行整曲 BPM / 调性 / Drop / 风格深度分析">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        <span data-i18n="analyzeAll">深度分析</span>
+      </button>
+
+      <span class="tb-divider"></span>
+
+      <button class="tb-btn accent" id="btn-usb-modal" type="button" title="原生写入 Pioneer XDJ-RX3 碟机 U 盘">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/></svg>
+        <span data-i18n="exportUsb">导出 XDJ-RX3 U 盘</span>
+      </button>
+
+      <button class="tb-btn icon-only" id="btn-lang" type="button" title="切换中英文">EN</button>
+      <button class="tb-btn icon-only danger" id="btn-quit" type="button" title="关闭后台服务并退出软件">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Live Job Progress Strip -->
+  <div class="job-strip" id="job-strip">
+    <div class="job-strip-text" id="job-strip-text">准备就绪</div>
+    <div class="job-progress-bar"><div class="job-progress-fill" id="job-progress-fill"></div></div>
+  </div>
+
+  <!-- Hardware Dual-Deck Pro Console (Fixed Top Stage) -->
+  <section class="mixer-console">
+    <!-- DECK A -->
+    <div class="deck deck-a" id="deck-a">
+      <div class="deck-header">
+        <div class="deck-platter a" id="deck-a-platter">
+          <div class="platter-spindle"></div>
+        </div>
+        <div class="deck-track-info">
+          <div class="deck-title-row">
+            <span class="deck-badge a">A</span>
+            <div class="deck-title" id="deck-a-title">从下方曲库载入 Deck A</div>
+          </div>
+          <div class="deck-meta" id="deck-a-meta">就绪 · 等待载入整曲</div>
+        </div>
+        <div class="deck-lcd-readout">
+          <div class="lcd-primary">
+            <span class="deck-bpm" id="deck-a-bpm">-- BPM</span>
+            <span class="deck-key" id="deck-a-key">--</span>
+          </div>
+          <span class="deck-time" id="deck-a-time">0:00 / 0:00</span>
+        </div>
+      </div>
+
+      <div class="deck-screen">
+        <div class="deck-wf-wrap" id="deck-a-wf-wrap">
+          <canvas class="deck-wf-canvas" id="deck-a-canvas" width="600" height="52"></canvas>
+          <div class="deck-playhead" id="deck-a-playhead"></div>
+          <div class="deck-cue-flags" id="deck-a-cue-flags"></div>
+        </div>
+        <div class="deck-phrase-ribbon" id="deck-a-phrases"></div>
+      </div>
+
+      <div class="deck-controls">
+        <div class="deck-transport-group">
+          <div class="deck-transport">
+            <button class="ctrl-btn play-btn" id="deck-a-play" type="button" title="播放 / 暂停">▶</button>
+            <button class="ctrl-btn" id="deck-a-back" type="button" title="后退 10 秒">-10s</button>
+            <button class="ctrl-btn" id="deck-a-fwd" type="button" title="前进 10 秒">+10s</button>
+            <button class="ctrl-btn cue-set-btn" id="deck-a-set-cue" type="button" title="在当前播放位置打下一个 Hot Cue">+Cue</button>
+          </div>
+          <div class="hot-cues" id="deck-a-cues">
+            <button class="cue-pad" data-deck="a" data-slot="1" type="button">A</button>
+            <button class="cue-pad" data-deck="a" data-slot="2" type="button">B</button>
+            <button class="cue-pad" data-deck="a" data-slot="3" type="button">C</button>
+            <button class="cue-pad" data-deck="a" data-slot="4" type="button">D</button>
+          </div>
+        </div>
+
+        <div class="deck-eq-pitch">
+          <div class="eq-strip">
+            <label class="mini-slider"><span>LOW</span><input type="range" id="deck-a-eq-low" min="-24" max="6" step="1" value="0" /></label>
+            <label class="mini-slider"><span>MID</span><input type="range" id="deck-a-eq-mid" min="-24" max="6" step="1" value="0" /></label>
+            <label class="mini-slider"><span>HI</span><input type="range" id="deck-a-eq-high" min="-24" max="6" step="1" value="0" /></label>
+            <label class="mini-slider flt" title="Color FX 滤波器：左低通 LPF / 中间直通 / 右高通 HPF（双击归零）"><span>FLT</span><input type="range" id="deck-a-filter" min="-1" max="1" step="0.02" value="0" /></label>
+          </div>
+          <div class="tempo-fader-box" id="deck-a-tempo-wrap" title="传统 Tempo / Pitch 推钮 (±8%，双击归零)">
+            <div class="tempo-fader-top"><span>TEMPO</span><span class="tempo-pct" id="deck-a-pitch-pct">+0.0%</span><span class="tempo-led" id="deck-a-tempo-led">0%</span></div>
+            <input type="range" id="deck-a-pitch" min="0.92" max="1.08" step="0.001" value="1" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- CENTER HARDWARE MIXER (CH1/CH2 Vertical Faders + Crossfader) -->
+    <div class="mixer-center">
+      <div class="mixer-center-head">
+        <span class="mixer-center-title">MIXER</span>
+        <button class="chip-btn tech-toggle-btn" id="btn-open-coach-library" type="button" title="展开 6 大风格 22 种真实 DJ 换歌技巧挑选台">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span>22种技法</span>
+        </button>
+      </div>
+
+      <div class="ch-faders-stage">
+        <div class="ch-fader-col ch-a" id="ch-a-wrap" title="CH1 (Deck A) 独立音量推子（双击满格）">
+          <div class="ch-label a">CH 1</div>
+          <div class="v-fader-shell">
+            <div class="ch-meter-bar"><div class="ch-meter-fill a" id="ch-a-meter-fill" style="height:100%;"></div></div>
+            <input class="v-fader-input" id="ch-a-fader" type="range" min="0" max="1" step="0.01" value="1" orient="vertical" />
+            <div class="fader-ticks" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+          </div>
+          <div class="ch-val" id="ch-a-val">100%</div>
+        </div>
+
+        <div class="ch-fader-col ch-b" id="ch-b-wrap" title="CH2 (Deck B) 独立音量推子（双击满格）">
+          <div class="ch-label b">CH 2</div>
+          <div class="v-fader-shell">
+            <div class="fader-ticks" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            <input class="v-fader-input" id="ch-b-fader" type="range" min="0" max="1" step="0.01" value="1" orient="vertical" />
+            <div class="ch-meter-bar"><div class="ch-meter-fill b" id="ch-b-meter-fill" style="height:100%;"></div></div>
+          </div>
+          <div class="ch-val" id="ch-b-val">100%</div>
+        </div>
+      </div>
+
+      <div class="xfader-wrap">
+        <div class="xfader-labels"><span>A</span><span id="xfader-pct">CENTER (竖推)</span><span>B</span></div>
+        <input class="xfader-slider" id="xfader-slider" type="range" min="0" max="1" step="0.01" value="0.5" title="横推（双击归中 = 经典双竖推控音模式）" />
+      </div>
+
+      <div class="mixer-center-btns">
+        <button class="btn emerald sm" id="btn-automix-pair" type="button" title="按当前选定技法，演示传统 Tempo 推钮对速 + 双竖推换歌">
+          <span data-i18n="mixNow">预听 A→B</span>
+        </button>
+        <button class="btn sm" id="btn-automix-set" type="button" title="按当前排好顺序，从第 1 首到末尾自动连播混音">
+          <span data-i18n="autoMixSet">整单连播</span>
+        </button>
+      </div>
+
+      <div class="mixer-opts-mini">
+        <label><input type="checkbox" id="opt-bass-swap" checked /> <span data-i18n="bassSwap">低音切频</span></label>
+        <label><input type="checkbox" id="opt-bpm-sync" checked /> <span data-i18n="bpmSync">推钮对速</span></label>
+      </div>
+    </div>
+
+    <!-- DECK B -->
+    <div class="deck deck-b" id="deck-b">
+      <div class="deck-header">
+        <div class="deck-platter b" id="deck-b-platter">
+          <div class="platter-spindle"></div>
+        </div>
+        <div class="deck-track-info">
+          <div class="deck-title-row">
+            <span class="deck-badge b">B</span>
+            <div class="deck-title" id="deck-b-title">从下方曲库载入 Deck B 或点「听衔接」</div>
+          </div>
+          <div class="deck-meta" id="deck-b-meta">就绪 · 等待载入整曲</div>
+        </div>
+        <div class="deck-lcd-readout">
+          <div class="lcd-primary">
+            <span class="deck-bpm" id="deck-b-bpm">-- BPM</span>
+            <span class="deck-key" id="deck-b-key">--</span>
+          </div>
+          <span class="deck-time" id="deck-b-time">0:00 / 0:00</span>
+        </div>
+      </div>
+
+      <div class="deck-screen">
+        <div class="deck-wf-wrap" id="deck-b-wf-wrap">
+          <canvas class="deck-wf-canvas" id="deck-b-canvas" width="600" height="52"></canvas>
+          <div class="deck-playhead" id="deck-b-playhead"></div>
+          <div class="deck-cue-flags" id="deck-b-cue-flags"></div>
+        </div>
+        <div class="deck-phrase-ribbon" id="deck-b-phrases"></div>
+      </div>
+
+      <div class="deck-controls">
+        <div class="deck-transport-group">
+          <div class="deck-transport">
+            <button class="ctrl-btn play-btn" id="deck-b-play" type="button" title="播放 / 暂停">▶</button>
+            <button class="ctrl-btn" id="deck-b-back" type="button" title="后退 10 秒">-10s</button>
+            <button class="ctrl-btn" id="deck-b-fwd" type="button" title="前进 10 秒">+10s</button>
+            <button class="ctrl-btn cue-set-btn" id="deck-b-set-cue" type="button" title="在当前播放位置打下一个 Hot Cue">+Cue</button>
+          </div>
+          <div class="hot-cues" id="deck-b-cues">
+            <button class="cue-pad" data-deck="b" data-slot="1" type="button">A</button>
+            <button class="cue-pad" data-deck="b" data-slot="2" type="button">B</button>
+            <button class="cue-pad" data-deck="b" data-slot="3" type="button">C</button>
+            <button class="cue-pad" data-deck="b" data-slot="4" type="button">D</button>
+          </div>
+        </div>
+
+        <div class="deck-eq-pitch">
+          <div class="eq-strip">
+            <label class="mini-slider"><span>LOW</span><input type="range" id="deck-b-eq-low" min="-24" max="6" step="1" value="0" /></label>
+            <label class="mini-slider"><span>MID</span><input type="range" id="deck-b-eq-mid" min="-24" max="6" step="1" value="0" /></label>
+            <label class="mini-slider"><span>HI</span><input type="range" id="deck-b-eq-high" min="-24" max="6" step="1" value="0" /></label>
+            <label class="mini-slider flt" title="Color FX 滤波器：左低通 LPF / 中间直通 / 右高通 HPF（双击归零）"><span>FLT</span><input type="range" id="deck-b-filter" min="-1" max="1" step="0.02" value="0" /></label>
+          </div>
+          <div class="tempo-fader-box" id="deck-b-tempo-wrap" title="传统 Tempo / Pitch 推钮 (±8%，双击归零)">
+            <div class="tempo-fader-top"><span>TEMPO</span><span class="tempo-pct" id="deck-b-pitch-pct">+0.0%</span><span class="tempo-led" id="deck-b-tempo-led">0%</span></div>
+            <input type="range" id="deck-b-pitch" min="0.92" max="1.08" step="0.001" value="1" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Expandable Real-DJ Mix Coach & Style Technique Picker Drawer -->
+  <section class="mix-coach-strip" id="mix-coach-strip">
+    <div class="coach-top-row">
+      <div class="coach-meta-left">
+        <span class="coach-badge style" id="coach-style-badge">DJ 技法库</span>
+        <span class="coach-tech-title" id="coach-tech-title">选择电音风格与换歌技巧，立即对比真实推钮演示</span>
+        <span class="coach-badge bpm" id="coach-bpm-badge">—</span>
+        <span class="coach-badge key" id="coach-harmony-badge">—</span>
+      </div>
+      <div class="coach-controls-right">
+        <span class="coach-live-bar" id="coach-live-bar">待机</span>
+        <button class="chip-btn active" id="btn-coach-replay" type="button" title="按当前选定技法重新锁拍演示">▶ 重演</button>
+        <button class="chip-btn" id="btn-coach-stop" type="button" title="停止当前自动混音">⏹ 停止</button>
+        <button class="chip-btn" id="btn-coach-apply-cues" type="button" title="把本方案的 Mix Out (Cue D) 和 Mix In (Cue A) 写入曲目 Hot Cue，直接同步到 XDJ-RX3 U 盘">写入 Hot Cue</button>
+        <button class="close-btn" id="btn-coach-close" type="button" title="收起混音参考面板">×</button>
+      </div>
+    </div>
+
+    <div class="coach-picker-block">
+      <div class="coach-style-tabs" id="coach-style-tabs"></div>
+      <div class="coach-tech-cards" id="coach-tech-cards"></div>
+    </div>
+
+    <div class="coach-anchors-row" id="coach-anchors-row"></div>
+    <div class="coach-steps-row" id="coach-steps-row"></div>
+    <div class="coach-rx3-tip" id="coach-rx3-tip"></div>
+  </section>
+
+  <!-- Main Workspace (Independent Scroll Panes) -->
+  <main class="workspace">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="side-section">
+        <div class="side-head">
+          <span class="side-title" data-i18n="playlistsTitle">排歌歌单 (CRATES)</span>
+          <button class="chip-btn" id="btn-new-playlist" type="button">+ <span data-i18n="newCrate">新建</span></button>
+        </div>
+        <div class="playlist-list" id="playlist-list"></div>
+      </div>
+
+      <div class="side-section">
+        <div class="side-head">
+          <span class="side-title" data-i18n="camelotWheel">CAMELOT 调性轮盘</span>
+          <button class="chip-btn" id="btn-clear-wheel" type="button" style="display:none;" data-i18n="clear">清除</button>
+        </div>
+        <div class="wheel-sub" id="wheel-status">点击扇区筛选和谐调性曲目</div>
+        <div id="camelot-wheel-mount"></div>
+      </div>
+
+      <div class="side-section">
+        <div class="side-head">
+          <span class="side-title" data-i18n="localFolders">已关联曲库目录</span>
+          <button class="chip-btn" id="btn-rematch-sidebar" type="button" title="重新扫描下方所有目录并配对缺歌">重配</button>
+        </div>
+        <div class="folder-list" id="folder-list"></div>
+      </div>
+    </aside>
+
+    <!-- Right Setlist Sequencer -->
+    <section class="main-panel">
+      <div class="panel-toolbar">
+        <div class="toolbar-left">
+          <h2 id="active-playlist-title">默认排歌单</h2>
+          <span class="stat-pill" id="stat-matched">0 已匹配</span>
+          <span class="stat-pill warn" id="stat-unmatched" style="display:none;">0 缺文件</span>
+          <button class="chip-btn" id="btn-rematch-missing" type="button" style="display:none;" title="下载完缺歌后点此一键重新匹配本地目录">重配缺歌</button>
+          <button class="chip-btn" id="btn-copy-missing" type="button" style="display:none;" title="复制所有缺本地文件的歌名与链接，方便去下载">复制缺歌清单</button>
+        </div>
+
+        <div class="toolbar-right">
+          <div class="segmented" id="filter-group">
+            <button class="seg-btn active" data-filter="all" type="button" data-i18n="filterAll">全部</button>
+            <button class="seg-btn" data-filter="matched" type="button" data-i18n="filterMatched">已匹配</button>
+            <button class="seg-btn" data-filter="unmatched" type="button" data-i18n="filterUnmatched">缺文件</button>
+          </div>
+
+          <button class="btn sm smart-btn" id="btn-smart-sequence" type="button" title="按 Camelot 调性 + BPM + 能量曲线智能重排并保存歌单顺序">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span data-i18n="smartOrder">智能排歌</span>
+          </button>
+
+          <div class="segmented" id="col-switcher" title="切换 1 列条状 / 2 列双卡 / 3 列紧凑排歌视图">
+            <button class="seg-btn" data-cols="1" type="button">列表</button>
+            <button class="seg-btn active" data-cols="2" type="button">双列</button>
+            <button class="seg-btn" data-cols="3" type="button">三列</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="track-scroll-area">
+        <div class="drag-hint" data-i18n="dragHint">拖动卡片调整 XDJ-RX3 最终排歌顺序 · 支持直接拖入 <strong>.djusb.json / .csv</strong> 或本地音频文件绑定 · 点击相邻曲目的 <strong>「听衔接」</strong> 即可预演真实 DJ 过渡</div>
+        <div class="track-grid cols-2" id="track-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal 1: Import Online Tracklist / CSV -->
+  <div class="modal-backdrop" id="modal-import">
+    <div class="modal">
+      <div class="modal-head">
+        <h3><span data-i18n="importModalTitle">导入在线歌单 / Chrome 插件同步包</span></h3>
+        <button class="close-btn" data-close-modal="modal-import" type="button">×</button>
+      </div>
+      <p class="modal-desc" data-i18n="importModalDesc">粘贴 Quick Music Preview 导出的 CSV / .djusb.json 内容，或每行一首「歌手 - 歌名」。导入后会自动匹配你已关联的本机音乐文件。</p>
+      <input class="text-input" id="import-playlist-name" type="text" placeholder="可选：新建歌单名称（留空则导入当前歌单）" />
+      <textarea class="textarea-input" id="import-textarea" rows="9" placeholder="粘贴 CSV 或每行一首：&#10;Atze Ton - Bang The Box&#10;Bicep - Glue&#10;Fred again.. - Delilah"></textarea>
+      <div class="modal-foot">
+        <button class="btn" id="btn-import-csv-file" type="button">从本地文件读取</button>
+        <input type="file" id="import-file-input" accept=".djusb.json,.json,.csv,.txt,.m3u,.m3u8" style="display:none;" />
+        <button class="btn primary" id="btn-import-confirm" type="button">开始导入并自动匹配</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Export to Pioneer XDJ-RX3 USB -->
+  <div class="modal-backdrop" id="modal-usb">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h3>导出到 Pioneer XDJ-RX3 碟机 U 盘</h3>
+        <button class="close-btn" data-close-modal="modal-usb" type="button">×</button>
+      </div>
+
+      <div class="usb-section">
+        <div class="usb-section-head">
+          <span>1. 选择目标 U 盘（自动检测 FAT32 / exFAT / HFS+ 兼容性）</span>
+          <div style="display:flex;gap:6px;">
+            <button class="chip-btn" id="btn-refresh-usb" type="button">刷新 U 盘</button>
+            <button class="chip-btn" id="btn-pick-usb-dir" type="button">手动选目录</button>
+          </div>
+        </div>
+        <div class="usb-drive-list" id="usb-drive-list"></div>
+        <input class="text-input" id="usb-custom-path" type="text" placeholder="已选目标路径，如 /Volumes/DJ_USB 或 E:\" />
+      </div>
+
+      <div class="usb-section">
+        <div class="usb-section-head">
+          <span>2. 选择要写入 U 盘的歌单（将保留当前精确排歌顺序）</span>
+        </div>
+        <div class="usb-playlist-checks" id="usb-playlist-checks"></div>
+      </div>
+
+      <div class="usb-preflight" id="usb-preflight">
+        <div>• 原生写入 <code>/PIONEER/rekordbox/export.pdb</code> + <code>ANLZ0000.DAT/.EXT/.2EX</code>（三频波形 + Beatgrid + 乐句 PSSI + Hot Cue A–H + 封面）</div>
+        <div>• 防 <code>E-8305</code> 保护：不兼容的 32-bit WAV / ALAC / OGG / 96kHz 将自动转为 16-bit 44.1kHz PCM WAV</div>
+        <div>• 同步生成 <code>rekordbox.xml</code> 备份，并在写入后自动完成二进制回读校验</div>
+      </div>
+
+      <div class="usb-result-box" id="usb-result-box" style="display:none;"></div>
+
+      <div class="modal-foot">
+        <button class="btn" data-close-modal="modal-usb" type="button">取消</button>
+        <button class="btn emerald" id="btn-start-usb-export" type="button">开始写入 XDJ-RX3 U 盘</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Full-Track Key Transposer -->
+  <div class="modal-backdrop" id="modal-transpose">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>整曲改调（同步更新 Camelot 与 XDJ-RX3 导出）</h3>
+        <button class="close-btn" data-close-modal="modal-transpose" type="button">×</button>
+      </div>
+      <div class="tp-track-banner" id="tp-track-banner"></div>
+
+      <div class="tp-preview-grid">
+        <div class="tp-preview-box">
+          <div class="tp-label">原曲调性 / 速度</div>
+          <div class="tp-val" id="tp-orig-readout">—</div>
+        </div>
+        <div class="tp-arrow">→</div>
+        <div class="tp-preview-box target">
+          <div class="tp-label">改调后调性 / 速度</div>
+          <div class="tp-val" id="tp-target-readout">—</div>
+        </div>
+      </div>
+
+      <div class="tp-control-block">
+        <div class="usb-section-head">
+          <span>按目标 Camelot 调性选择（已标注与相邻曲和谐的调）</span>
+        </div>
+        <select class="text-input" id="tp-camelot-select"></select>
+      </div>
+
+      <div class="tp-control-block">
+        <div class="usb-section-head">
+          <span>半音微调（-6 ~ +6 半音）</span>
+          <div style="display:flex;gap:5px;">
+            <button class="chip-btn" id="tp-minus-btn" type="button">−1 半音</button>
+            <button class="chip-btn" id="tp-zero-btn" type="button">0 原调</button>
+            <button class="chip-btn" id="tp-plus-btn" type="button">+1 半音</button>
+          </div>
+        </div>
+        <input class="xfader-slider" id="tp-semi-slider" type="range" min="-6" max="6" step="1" value="0" />
+      </div>
+
+      <div class="tp-mode-row">
+        <label class="tp-mode-card">
+          <input type="radio" name="tp-mode" id="tp-mode-preserve" value="preserve_tempo" checked />
+          <div>
+            <div style="font-weight:700;font-size:12px;">保速改调（推荐）</div>
+            <div style="font-size:10.5px;color:#9ca3af;">只改调性，保持原 BPM 与时长不变</div>
+          </div>
+        </label>
+        <label class="tp-mode-card">
+          <input type="radio" name="tp-mode" id="tp-mode-varispeed" value="varispeed" />
+          <div>
+            <div style="font-weight:700;font-size:12px;">黑胶变速改调 (Varispeed)</div>
+            <div style="font-size:10.5px;color:#9ca3af;">零拉伸伪影，BPM 随半音同步变化</div>
+          </div>
+        </label>
+      </div>
+
+      <label class="tp-reseq-opt">
+        <input type="checkbox" id="tp-auto-resequence" checked />
+        <span>改调完成后，立即按新的调性与速度重新「智能排歌」</span>
+      </label>
+
+      <div class="modal-desc">不会覆盖你的本地原曲文件；随时点「还原原调」即可恢复原曲、原调与原速。</div>
+
+      <div class="modal-foot">
+        <button class="btn" id="tp-reset-orig-btn" type="button">还原原调</button>
+        <button class="btn" data-close-modal="modal-transpose" type="button">取消</button>
+        <button class="btn primary" id="tp-apply-btn" type="button">应用改调并更新调性</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Rekordbox-Style Beatgrid & Song Structure Alignment Editor -->
+  <div class="modal-backdrop" id="modal-grid">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h3>节奏网格与歌曲结构对齐（Rekordbox Beatgrid + Phrase）</h3>
+        <button class="close-btn" data-close-modal="modal-grid" type="button">×</button>
+      </div>
+      <div class="tp-track-banner" id="grid-track-banner"></div>
+
+      <div class="grid-summary-bar" id="grid-summary-bar"></div>
+
+      <div class="grid-wf-preview-wrap">
+        <canvas class="grid-wf-canvas" id="grid-modal-canvas" width="640" height="62"></canvas>
+        <div class="deck-phrase-ribbon" id="grid-modal-phrases"></div>
+      </div>
+
+      <div class="grid-tools-box">
+        <div class="usb-section-head">
+          <span>自动对齐与网格微调（每次调整都会自动重对齐全部乐段与 Hot Cue）</span>
+        </div>
+        <div class="grid-tools-row">
+          <button class="btn primary sm" id="grid-auto-btn" type="button">自动对齐第 1 拍与结构</button>
+          <button class="btn sm" id="grid-set-11-btn" type="button" title="将 Deck A 当前播放头位置设为红线第 1 拍 (Bar 1.1)">设当前位置为 1.1</button>
+          <button class="btn sm" id="grid-nudge-l-btn" type="button">← -10ms</button>
+          <button class="btn sm" id="grid-nudge-r-btn" type="button">+10ms →</button>
+          <button class="btn sm" id="grid-beat-l-btn" type="button">← 挪 1 拍</button>
+          <button class="btn sm" id="grid-beat-r-btn" type="button">挪 1 拍 →</button>
+        </div>
+        <div class="grid-tools-row">
+          <span style="font-size:11.5px;color:#9ca3af;">BPM 精调：</span>
+          <button class="btn sm" id="grid-bpm-half-btn" type="button">÷2</button>
+          <button class="btn sm" id="grid-bpm-minus-btn" type="button">-0.1</button>
+          <input class="text-input" id="grid-bpm-input" type="number" step="0.01" min="50" max="220" style="width:94px;height:28px;padding:0 8px;text-align:center;" />
+          <button class="btn sm" id="grid-bpm-plus-btn" type="button">+0.1</button>
+          <button class="btn sm" id="grid-bpm-double-btn" type="button">×2</button>
+          <button class="btn emerald sm" id="grid-bpm-apply-btn" type="button">应用 BPM</button>
+        </div>
+      </div>
+
+      <div class="usb-section">
+        <div class="usb-section-head">
+          <span>识别到的乐段结构（点击段落试听，支持修改段落类型并写入 XDJ-RX3 PSSI）</span>
+        </div>
+        <div class="grid-phrase-list" id="grid-phrase-list"></div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn" data-close-modal="modal-grid" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global Drag & Drop Overlay -->
+  <div class="drop-overlay" id="drop-overlay">
+    <div class="drop-overlay-box">
+      <div class="drop-icon">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      </div>
+      <div style="font-size:16px;font-weight:700;">松开鼠标立即导入到 DJ USB Studio</div>
+      <div style="font-size:12px;color:#9ca3af;">支持 Chrome 插件同步包 (.djusb.json) · CSV / 歌单文本 · 本地音频文件</div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="./web-engine.js"></script>
+  <script src="./mixer.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

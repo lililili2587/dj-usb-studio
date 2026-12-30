@@ -1,0 +1,1728 @@
+// DJ USB Studio — Main Desktop Workbench Controller
+(() => {
+  const { DjMixer, drawThreeBandWaveform, renderPhraseRibbonHtml, formatTime } = window.DjUsbMixer;
+
+  let state = {
+    lang: localStorage.getItem('djusb_lang') || 'zh',
+    playlists: [],
+    tracks: [],
+    musicFolders: [],
+    activePlaylistId: localStorage.getItem('djusb_pl') || 'default',
+    filterMode: 'all', // 'all' | 'matched' | 'unmatched'
+    gridCols: Number(localStorage.getItem('djusb_cols')) || 2,
+    wheelKey: null,
+    dragTrackId: null,
+    usbDrives: [],
+    selectedUsbPath: '',
+    lastSyncRevision: -1,
+    transposeTrackId: null,
+    gridTrackId: null,
+    edmStyles: [],
+    mixTechniques: [],
+    techniquesByStyle: {},
+    coachBrowseStyle: 'house',
+    selectedTechnique: 'auto',
+    currentMixPlan: null
+  };
+
+  const STYLE_META_MAP = {
+    house: { short: 'House', name: 'House / Tech House', icon: '🏠' },
+    techno: { short: 'Techno', name: 'Techno / Melodic Techno', icon: '⚡' },
+    edm_drop: { short: 'EDM Drop', name: 'EDM / Big Room / Bass House', icon: '🔥' },
+    trance_prog: { short: 'Trance/Prog', name: 'Trance / Progressive', icon: '🌊' },
+    dnb: { short: 'DnB', name: 'Drum & Bass / Jungle', icon: '🥁' },
+    bass_trap: { short: 'Bass/Trap', name: 'Dubstep / Trap / Bass', icon: '💥' }
+  };
+  const STYLE_CYCLE_ORDER = ['house', 'techno', 'edm_drop', 'trance_prog', 'dnb', 'bass_trap'];
+
+  const CAMELOT_KEY_NAMES = {
+    '1A': 'Ab min', '2A': 'Eb min', '3A': 'Bb min', '4A': 'F min',
+    '5A': 'C min', '6A': 'G min', '7A': 'D min', '8A': 'A min',
+    '9A': 'E min', '10A': 'B min', '11A': 'F# min', '12A': 'C# min',
+    '1B': 'B maj', '2B': 'F# maj', '3B': 'C# maj', '4B': 'Ab maj',
+    '5B': 'Eb maj', '6B': 'Bb maj', '7B': 'F maj', '8B': 'C maj',
+    '9B': 'G maj', '10B': 'D maj', '11B': 'A maj', '12B': 'E maj'
+  };
+
+  function shiftCamelotLocal(code, semitones) {
+    const p = parseCamelot(code);
+    if (!p) return '';
+    const semi = Math.round(Number(semitones) || 0);
+    const nextNum = (((p.num - 1 + semi * 7) % 12) + 12) % 12 + 1;
+    return `${nextNum}${p.letter}`;
+  }
+
+  const I18N = {
+    zh: {
+      brandSub: 'XDJ-RX3 本地整曲排歌 · 混音预听 · 原生 U 盘写入',
+      scanFolder: '扫描本地音乐',
+      importOnline: '导入在线歌单 / CSV',
+      analyzeAll: '整曲深度分析',
+      exportUsb: '导出到 XDJ-RX3 U 盘',
+      quit: '退出',
+      mixNow: '预听 A→B 衔接',
+      autoMixSet: '整单连播混音',
+      bassSwap: '低音切频',
+      bpmSync: '自动对速',
+      playlistsTitle: '排歌歌单 (Crates)',
+      newCrate: '新建',
+      camelotWheel: 'Camelot 调性轮盘',
+      clear: '清除',
+      localFolders: '已关联本机目录',
+      filterAll: '全部',
+      filterMatched: '已匹配',
+      filterUnmatched: '缺文件',
+      smartOrder: '一键智能排歌',
+      dragHint: '💡 提示：直接拖动任意曲目卡片即可自由调整 XDJ-RX3 U 盘上的最终排歌顺序；点击「🎧 听衔接」可立即用整曲预听上首 Outro → 本首 Intro 的真实混音手感。'
+    },
+    en: {
+      brandSub: 'XDJ-RX3 Full-Track Sequencer · Dual-Deck Audition · Native USB Export',
+      scanFolder: 'Scan Local Folder',
+      importOnline: 'Import Tracklist / CSV',
+      analyzeAll: 'Analyze Full Tracks',
+      exportUsb: 'Export XDJ-RX3 USB',
+      quit: 'Quit',
+      mixNow: 'Audition A→B Mix',
+      autoMixSet: 'Auto-Mix Full Set',
+      bassSwap: 'Bass Swap',
+      bpmSync: 'Auto BPM',
+      playlistsTitle: 'Crates / Sets',
+      newCrate: 'New',
+      camelotWheel: 'Camelot Key Wheel',
+      clear: 'Clear',
+      localFolders: 'Indexed Music Folders',
+      filterAll: 'All',
+      filterMatched: 'Matched',
+      filterUnmatched: 'Missing File',
+      smartOrder: 'Smart Sequence',
+      dragHint: '💡 Tip: Drag any card to reorder your XDJ-RX3 USB setlist. Click "🎧 Hear Mix" to audition the full-track Outro → Intro transition.'
+    }
+  };
+
+  function showToast(msg, ms = 2800) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('visible');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove('visible'), ms);
+  }
+
+  function escapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  async function api(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+      ...opts
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || data.message || `HTTP ${res.status}`);
+    return data;
+  }
+
+  // Camelot harmony helpers
+  function parseCamelot(code) {
+    const m = String(code || '').trim().toUpperCase().match(/^(\d{1,2})([AB])$/);
+    if (!m) return null;
+    const num = Number(m[1]);
+    if (num < 1 || num > 12) return null;
+    return { num, letter: m[2] };
+  }
+
+  function camelotCompatible(refCode, targetCode) {
+    const a = parseCamelot(refCode);
+    const b = parseCamelot(targetCode);
+    if (!a || !b) return false;
+    const diff = Math.min((b.num - a.num + 12) % 12, (a.num - b.num + 12) % 12);
+    if (a.letter === b.letter && diff <= 1) return true;
+    if (a.letter !== b.letter && diff === 0) return true;
+    if (a.letter === b.letter && ((b.num - a.num + 12) % 12 === 2)) return true;
+    return false;
+  }
+
+  function smartSequenceTracks(tracks) {
+    if (tracks.length <= 2) return [...tracks];
+    const pool = [...tracks];
+    // Start with lowest energy / mid-low BPM analyzed track
+    pool.sort((a, b) => (a.energy || 3) - (b.energy || 3) || (a.bpm || 120) - (b.bpm || 120));
+    const ordered = [pool.shift()];
+    while (pool.length > 0) {
+      const prev = ordered[ordered.length - 1];
+      let bestIdx = 0;
+      let bestScore = -1e9;
+      for (let i = 0; i < pool.length; i++) {
+        const cand = pool[i];
+        let score = 0;
+        const a = parseCamelot(prev.camelot);
+        const b = parseCamelot(cand.camelot);
+        if (a && b) {
+          const d = Math.min((b.num - a.num + 12) % 12, (a.num - b.num + 12) % 12);
+          if (d === 0 && a.letter === b.letter) score += 40;
+          else if (d === 0 && a.letter !== b.letter) score += 36;
+          else if (d === 1 && a.letter === b.letter) score += 32;
+          else if (((b.num - a.num + 12) % 12) === 2 && a.letter === b.letter) score += 20;
+          else score -= d * 5;
+        }
+        if (prev.bpm && cand.bpm) {
+          const bDiff = Math.abs(cand.bpm - prev.bpm);
+          score += Math.max(-25, 22 - bDiff * 2.2);
+        }
+        // Slight preference for smooth rising energy
+        const eDiff = (cand.energy || 3) - (prev.energy || 3);
+        if (eDiff >= 0 && eDiff <= 1) score += 8;
+        else score -= Math.abs(eDiff) * 3;
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      ordered.push(pool.splice(bestIdx, 1)[0]);
+    }
+    return ordered;
+  }
+
+  function renderStyleTechniquePicker(activeStyleId, activeTechId, recommendedTechId) {
+    const tabsEl = document.getElementById('coach-style-tabs');
+    const cardsEl = document.getElementById('coach-tech-cards');
+    const grouped = state.techniquesByStyle || {};
+    const styleKey = grouped[activeStyleId] ? activeStyleId : (Object.keys(grouped)[0] || 'house');
+    state.coachBrowseStyle = styleKey;
+
+    if (tabsEl) {
+      tabsEl.innerHTML = STYLE_CYCLE_ORDER.map((sid) => {
+        const sm = STYLE_META_MAP[sid] || { icon: '🎵', short: sid };
+        const cnt = (grouped[sid] || []).length;
+        const isAct = sid === styleKey;
+        const isAutoRec = recommendedTechId && (grouped[sid] || []).some((t) => t.id === recommendedTechId);
+        return `<button class="coach-style-tab ${isAct ? 'active' : ''}" data-coach-style="${sid}" type="button">${sm.icon} ${escapeHtml(sm.short)} <span class="tab-cnt">(${cnt})${isAutoRec ? ' ⭐' : ''}</span></button>`;
+      }).join('');
+
+      tabsEl.querySelectorAll('[data-coach-style]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextSid = btn.getAttribute('data-coach-style');
+          renderStyleTechniquePicker(nextSid, state.currentMixPlan?.active_technique || state.selectedTechnique, state.currentMixPlan?.recommended_technique || null);
+        });
+      });
+    }
+
+    if (cardsEl) {
+      const list = grouped[styleKey] || [];
+      cardsEl.innerHTML = list
+        .map((tech) => {
+          const isAct = tech.id === activeTechId;
+          const isRec = tech.id === recommendedTechId;
+          return `
+            <button class="tech-pick-card ${isAct ? 'active' : ''}" data-pick-tech="${escapeHtml(tech.id)}" type="button">
+              <div class="tech-pick-top">
+                <span class="tech-pick-name">${isRec ? '⭐ ' : ''}${escapeHtml(tech.short_zh || tech.name_zh)}</span>
+                <span class="tech-pick-tag">${escapeHtml(tech.tag || `${tech.default_bars}小节`)} · ${tech.default_bars}b</span>
+              </div>
+              <div class="tech-pick-desc">${escapeHtml(tech.summary_zh || '')}</div>
+            </button>
+          `;
+        })
+        .join('');
+
+      cardsEl.querySelectorAll('[data-pick-tech]').forEach((card) => {
+        card.addEventListener('click', async () => {
+          const techId = card.getAttribute('data-pick-tech');
+          state.selectedTechnique = techId;
+          if (mixer.decks.a.track && mixer.decks.b.track) {
+            try {
+              const plan = await mixer.auditionPairTransition(mixer.decks.a.track, mixer.decks.b.track, { technique: techId });
+              showToast(`🎚 已切换技法「${plan.technique_info?.short_zh || techId}」并重新演示！`);
+            } catch (err) {
+              showToast(`切换技法失败：${err.message}`);
+            }
+          } else {
+            renderStyleTechniquePicker(styleKey, techId, state.currentMixPlan?.recommended_technique || null);
+            showToast('已选定技法；请载入 Deck A & B 或点击下方曲目「🎧 听衔接」立即演示！');
+          }
+        });
+      });
+    }
+  }
+
+  function renderMixCoach(plan) {
+    state.currentMixPlan = plan;
+    if (plan.techniques_by_style) state.techniquesByStyle = plan.techniques_by_style;
+    const strip = document.getElementById('mix-coach-strip');
+    if (!strip || !plan) return;
+    strip.classList.add('visible');
+
+    const styleMeta = STYLE_META_MAP[plan.effective_style] || { icon: '🎛', name: plan.effective_style || 'EDM' };
+    const styleBadge = document.getElementById('coach-style-badge');
+    const techTitle = document.getElementById('coach-tech-title');
+    const bpmBadge = document.getElementById('coach-bpm-badge');
+    const harmBadge = document.getElementById('coach-harmony-badge');
+    const liveBar = document.getElementById('coach-live-bar');
+    const anchorsEl = document.getElementById('coach-anchors-row');
+    const stepsEl = document.getElementById('coach-steps-row');
+    const tipEl = document.getElementById('coach-rx3-tip');
+
+    if (styleBadge) styleBadge.textContent = `${styleMeta.icon} ${styleMeta.name}`;
+    if (techTitle) techTitle.textContent = `${plan.technique_info?.name_zh || plan.active_technique}（${plan.transition_bars} 小节）`;
+    if (bpmBadge) bpmBadge.textContent = `🎚 ${plan.bpm_sync?.desc_zh || ''}`;
+    if (harmBadge) {
+      harmBadge.textContent = `🎹 ${plan.harmony?.label_zh || ''}`;
+      harmBadge.classList.toggle('ok', Boolean(plan.harmony?.compatible));
+      harmBadge.classList.toggle('warn', !plan.harmony?.compatible);
+    }
+    if (liveBar) {
+      liveBar.classList.add('lead');
+      liveBar.textContent = `⏳ 准备切入 (${plan.lead_in_bars || 2} 小节前奏)`;
+    }
+
+    renderStyleTechniquePicker(plan.effective_style, plan.active_technique, plan.recommended_technique);
+
+    if (anchorsEl) {
+      const dA = plan.deck_a || {};
+      const dB = plan.deck_b || {};
+      const dropATxt = dA.drop_ms != null ? ` · 🔥 Drop @ ${formatTime(dA.drop_ms / 1000)}` : '';
+      const dropBTxt = dB.drop_ms != null ? ` · 🔥 Drop @ ${formatTime(dB.drop_ms / 1000)}` : '';
+      anchorsEl.innerHTML = `
+        <span class="coach-anchor-pill">🅰 <strong>A 切出：</strong>${escapeHtml(dA.anchor_label || 'Outro')} · Bar ${dA.start_bar || 1} (${formatTime((dA.mix_start_ms || 0) / 1000)})${dropATxt}</span>
+        <span class="coach-anchor-pill">🅱 <strong>B 切入：</strong>${escapeHtml(dB.anchor_label || 'Intro')} · Bar ${dB.start_bar || 1} (${formatTime((dB.cue_in_ms || 0) / 1000)})${dropBTxt}</span>
+        <span style="color:#94a3b8;">💡 ${escapeHtml(plan.reason_zh || '')}</span>
+      `;
+    }
+
+    if (stepsEl) {
+      const steps = plan.coach_steps || [];
+      stepsEl.innerHTML = steps
+        .map(
+          (st, idx) => `
+          <div class="coach-step-card" data-coach-step="${idx}">
+            <div class="coach-step-head">
+              <span class="coach-step-title">${escapeHtml(st.title_zh)}</span>
+              <span class="coach-step-badge">${escapeHtml(st.badge)}</span>
+            </div>
+            <div class="coach-step-detail">${escapeHtml(st.detail_zh)}</div>
+          </div>
+        `
+        )
+        .join('');
+    }
+
+    if (tipEl) {
+      tipEl.textContent = `🎛 ${plan.xdj_rx3_tip || ''}`;
+    }
+  }
+
+  function updateMixCoachProgress(prog) {
+    const liveBar = document.getElementById('coach-live-bar');
+    const stepsEl = document.getElementById('coach-steps-row');
+    if (!prog) return;
+
+    if (liveBar) {
+      if (prog.phase === 'lead_in') {
+        liveBar.classList.add('lead');
+        const tempoHint = prog.tempoRidingNow ? '🎚 拨动 B Tempo 推钮对速中 · ' : '';
+        liveBar.textContent = `${tempoHint}⏳ ${Math.max(1, Math.ceil(prog.remainBeats || 0))} 拍后锁拍切入`;
+      } else if (prog.phase === 'mixing') {
+        liveBar.classList.remove('lead');
+        const fxHints = [];
+        if (prog.frame) {
+          fxHints.push(`CH1 ${Math.round((prog.frame.ch1 ?? 1) * 100)}% / CH2 ${Math.round((prog.frame.ch2 ?? 0) * 100)}%`);
+          if (prog.activeTempoLabel) fxHints.push(prog.activeTempoLabel);
+          if (prog.frame.a_filter > 0.12) fxHints.push(`A HPF ${Math.round(prog.frame.a_filter * 100)}%`);
+          if (prog.frame.a_filter < -0.12) fxHints.push(`A LPF ${Math.round(Math.abs(prog.frame.a_filter) * 100)}%`);
+          if (prog.frame.b_filter < -0.12) fxHints.push(`B LPF ${Math.round(Math.abs(prog.frame.b_filter) * 100)}%`);
+          if (prog.frame.a_echo > 0.15) fxHints.push(`ECHO ${Math.round(prog.frame.a_echo * 100)}%`);
+        }
+        const fxStr = fxHints.length ? ` · ${fxHints.join(' · ')}` : '';
+        liveBar.textContent = `🎛 Bar ${prog.currentBar}/${prog.totalBars}${fxStr}`;
+      } else if (prog.phase === 'done') {
+        liveBar.classList.remove('lead');
+        liveBar.textContent = `✅ 衔接完成（CH2 100% 接管）`;
+      } else {
+        liveBar.classList.remove('lead');
+        liveBar.textContent = `⏸ 已停止`;
+      }
+    }
+
+    if (stepsEl) {
+      stepsEl.querySelectorAll('.coach-step-card').forEach((card) => {
+        const idx = Number(card.getAttribute('data-coach-step'));
+        card.classList.toggle('active', prog.phase === 'mixing' && idx === prog.activeStepIndex);
+        card.classList.toggle('done', (prog.phase === 'mixing' && idx < prog.activeStepIndex) || prog.phase === 'done');
+      });
+    }
+  }
+
+  const mixer = new DjMixer({
+    onDeckChange: () => renderTrackGrid(),
+    onMixPlanChange: (plan) => renderMixCoach(plan),
+    onMixProgress: (prog) => updateMixCoachProgress(prog),
+    getSelectedTechnique: () => state.selectedTechnique || 'auto',
+    onCuesUpdated: async (trackId, cues) => {
+      try {
+        await api(`/api/tracks/${encodeURIComponent(trackId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ cues })
+        });
+        const hit = state.tracks.find((t) => t.id === trackId);
+        if (hit) hit.cues = cues;
+        showToast('✅ Hot Cue 已保存（导出 XDJ-RX3 U 盘时自动写入）');
+      } catch (e) {
+        showToast(`保存 Cue 失败：${e.message}`);
+      }
+    }
+  });
+
+  function applyLang() {
+    const dict = I18N[state.lang] || I18N.zh;
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const k = el.getAttribute('data-i18n');
+      if (dict[k]) el.textContent = dict[k];
+    });
+    const langBtn = document.getElementById('btn-lang');
+    if (langBtn) langBtn.textContent = state.lang === 'zh' ? 'EN' : '中';
+  }
+
+  function applyCols(n) {
+    state.gridCols = [1, 2, 3].includes(Number(n)) ? Number(n) : 2;
+    localStorage.setItem('djusb_cols', String(state.gridCols));
+    const grid = document.getElementById('track-grid');
+    if (grid) {
+      grid.classList.remove('cols-1', 'cols-2', 'cols-3');
+      grid.classList.add(`cols-${state.gridCols}`);
+    }
+    document.querySelectorAll('#col-switcher .seg-btn').forEach((b) => {
+      b.classList.toggle('active', Number(b.getAttribute('data-cols')) === state.gridCols);
+    });
+  }
+
+  async function refreshState() {
+    const data = await api(`/api/state?playlist_id=${encodeURIComponent(state.activePlaylistId)}`);
+    state.playlists = data.playlists || [];
+    state.tracks = data.tracks || [];
+    state.musicFolders = data.music_folders || [];
+    state.edmStyles = data.edm_styles || [];
+    state.mixTechniques = data.mix_techniques || [];
+    state.techniquesByStyle = data.techniques_by_style || {};
+    if (state.activePlaylistId !== 'all' && !state.playlists.some((p) => p.id === state.activePlaylistId)) {
+      state.activePlaylistId = 'default';
+    }
+    renderPlaylists();
+    renderFolders();
+    renderCamelotWheel();
+    renderTrackGrid();
+    renderStyleTechniquePicker(state.coachBrowseStyle, state.currentMixPlan?.active_technique || state.selectedTechnique, state.currentMixPlan?.recommended_technique || null);
+  }
+
+  function renderPlaylists() {
+    const el = document.getElementById('playlist-list');
+    if (!el) return;
+    const totalAll = state.playlists.reduce((acc, p) => acc + (p.track_count || 0), 0);
+    const items = [
+      { id: 'all', name: state.lang === 'en' ? 'All Library' : '全部曲库', track_count: totalAll, system: true },
+      ...state.playlists
+    ];
+    el.innerHTML = items
+      .map(
+        (p) => `
+      <div class="pl-item ${state.activePlaylistId === p.id ? 'active' : ''}" data-pl-id="${escapeHtml(p.id)}">
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.name)}</span>
+        <span class="pl-count">${p.track_count || 0}</span>
+        ${!p.system && p.id !== 'default' ? `<button class="pl-del" data-del-pl="${escapeHtml(p.id)}" type="button" title="删除歌单">×</button>` : ''}
+      </div>
+    `
+      )
+      .join('');
+
+    el.querySelectorAll('.pl-item').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.pl-del')) return;
+        state.activePlaylistId = row.getAttribute('data-pl-id');
+        localStorage.setItem('djusb_pl', state.activePlaylistId);
+        refreshState();
+      });
+    });
+
+    el.querySelectorAll('.pl-del').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const pid = btn.getAttribute('data-del-pl');
+        if (!confirm('确认删除此歌单？（本机音频文件不会被删除）')) return;
+        await api(`/api/playlists/${encodeURIComponent(pid)}`, { method: 'DELETE' });
+        if (state.activePlaylistId === pid) state.activePlaylistId = 'default';
+        refreshState();
+      });
+    });
+
+    const activePl = items.find((p) => p.id === state.activePlaylistId);
+    const titleEl = document.getElementById('active-playlist-title');
+    if (titleEl && activePl) titleEl.textContent = activePl.name;
+  }
+
+  function renderFolders() {
+    const el = document.getElementById('folder-list');
+    if (!el) return;
+    if (!state.musicFolders.length) {
+      el.innerHTML = `<div style="color:#64748b;">尚未扫描本地目录，点顶部「📂 扫描本地音乐」添加</div>`;
+      return;
+    }
+    el.innerHTML = state.musicFolders
+      .map(
+        (f) => `<div class="folder-pill"><span>📂 ${escapeHtml(f)}</span><button class="pl-del" data-del-folder="${escapeHtml(f)}" type="button" title="移除目录">×</button></div>`
+      )
+      .join('');
+    el.querySelectorAll('[data-del-folder]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const fp = btn.getAttribute('data-del-folder');
+        await api('/api/folders/remove', { method: 'POST', body: JSON.stringify({ folder_path: fp }) });
+        refreshState();
+      });
+    });
+  }
+
+  function renderCamelotWheel() {
+    const mount = document.getElementById('camelot-wheel-mount');
+    const clearBtn = document.getElementById('btn-clear-wheel');
+    const statusEl = document.getElementById('wheel-status');
+    if (!mount) return;
+
+    const counts = {};
+    for (const t of state.tracks) {
+      if (t.camelot) counts[t.camelot] = (counts[t.camelot] || 0) + 1;
+    }
+
+    const cx = 120;
+    const cy = 120;
+    const rings = [
+      { letter: 'B', rIn: 76, rOut: 112 },
+      { letter: 'A', rIn: 38, rOut: 74 }
+    ];
+
+    function arcPath(r1, r2, a0, a1) {
+      const p1 = [cx + r2 * Math.cos(a0), cy + r2 * Math.sin(a0)];
+      const p2 = [cx + r2 * Math.cos(a1), cy + r2 * Math.sin(a1)];
+      const p3 = [cx + r1 * Math.cos(a1), cy + r1 * Math.sin(a1)];
+      const p4 = [cx + r1 * Math.cos(a0), cy + r1 * Math.sin(a0)];
+      return `M ${p1[0].toFixed(1)} ${p1[1].toFixed(1)} A ${r2} ${r2} 0 0 1 ${p2[0].toFixed(1)} ${p2[1].toFixed(1)} L ${p3[0].toFixed(1)} ${p3[1].toFixed(1)} A ${r1} ${r1} 0 0 0 ${p4[0].toFixed(1)} ${p4[1].toFixed(1)} Z`;
+    }
+
+    let paths = '';
+    for (const ring of rings) {
+      for (let h = 1; h <= 12; h++) {
+        const code = `${h}${ring.letter}`;
+        const cnt = counts[code] || 0;
+        const a0 = ((h - 1) * 30 - 105) * (Math.PI / 180);
+        const a1 = (h * 30 - 105) * (Math.PI / 180);
+        const mid = (a0 + a1) / 2;
+        const rTxt = (ring.rIn + ring.rOut) / 2;
+        const tx = cx + rTxt * Math.cos(mid);
+        const ty = cy + rTxt * Math.sin(mid);
+
+        let fill = cnt > 0 ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.02)';
+        let stroke = 'rgba(255, 255, 255, 0.1)';
+        if (state.wheelKey === code) {
+          fill = 'rgba(249, 115, 22, 0.5)';
+          stroke = '#f97316';
+        } else if (state.wheelKey && camelotCompatible(state.wheelKey, code)) {
+          fill = 'rgba(45, 212, 191, 0.28)';
+          stroke = '#2dd4bf';
+        }
+
+        paths += `
+          <g class="cw-sector" data-key="${code}" style="cursor:pointer;">
+            <path d="${arcPath(ring.rIn, ring.rOut, a0 + 0.015, a1 - 0.015)}" fill="${fill}" stroke="${stroke}" stroke-width="1.1" />
+            <text x="${tx.toFixed(1)}" y="${(ty - (cnt ? 3 : 0)).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${cnt > 0 || state.wheelKey === code ? '#f3f4f6' : '#52525b'}" font-size="9.5" font-weight="700">${code}</text>
+            ${cnt > 0 ? `<text x="${tx.toFixed(1)}" y="${(ty + 8).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="#2dd4bf" font-size="8.5" font-weight="700">${cnt}</text>` : ''}
+          </g>
+        `;
+      }
+    }
+
+    mount.innerHTML = `<svg viewBox="0 0 240 240" width="100%" style="max-width:214px;display:block;margin:0 auto;">${paths}<circle cx="${cx}" cy="${cy}" r="34" fill="#0a0b0d" stroke="rgba(255,255,255,0.1)" /><text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="middle" fill="#e5e7eb" font-size="11.5" font-weight="800">${state.wheelKey || 'ALL'}</text></svg>`;
+
+    mount.querySelectorAll('.cw-sector').forEach((g) => {
+      g.addEventListener('click', () => {
+        const k = g.getAttribute('data-key');
+        state.wheelKey = state.wheelKey === k ? null : k;
+        renderCamelotWheel();
+        renderTrackGrid();
+      });
+    });
+
+    if (clearBtn) clearBtn.style.display = state.wheelKey ? 'inline-block' : 'none';
+    if (statusEl) {
+      statusEl.textContent = state.wheelKey
+        ? `已筛选与 ${state.wheelKey} 和谐兼容的曲目`
+        : '点击扇区筛选和谐调性曲目';
+    }
+  }
+
+  function getVisibleTracks() {
+    return state.tracks.filter((t) => {
+      const hasFile = Boolean(t.file_path);
+      if (state.filterMode === 'matched' && !hasFile) return false;
+      if (state.filterMode === 'unmatched' && hasFile) return false;
+      if (state.wheelKey && !camelotCompatible(state.wheelKey, t.camelot)) return false;
+      return true;
+    });
+  }
+
+  function renderTrackGrid() {
+    const grid = document.getElementById('track-grid');
+    if (!grid) return;
+
+    const matchedCnt = state.tracks.filter((t) => Boolean(t.file_path)).length;
+    const unmatchedCnt = state.tracks.length - matchedCnt;
+    const statM = document.getElementById('stat-matched');
+    const statU = document.getElementById('stat-unmatched');
+    const rematchBtn = document.getElementById('btn-rematch-missing');
+    const copyMissBtn = document.getElementById('btn-copy-missing');
+    if (statM) statM.textContent = `${matchedCnt} 首已匹配本机`;
+    if (statU) {
+      statU.style.display = unmatchedCnt > 0 ? 'inline-block' : 'none';
+      statU.textContent = `${unmatchedCnt} 首缺本地文件`;
+    }
+    if (rematchBtn) rematchBtn.style.display = unmatchedCnt > 0 ? 'inline-block' : 'none';
+    if (copyMissBtn) copyMissBtn.style.display = unmatchedCnt > 0 ? 'inline-block' : 'none';
+
+    const list = getVisibleTracks();
+    if (list.length === 0) {
+      grid.innerHTML = `
+        <div class="empty-state">
+          <strong>当前歌单暂无曲目</strong><br/>
+          1. 点顶部 <strong>📂 扫描本地音乐</strong> 导入你电脑里的 WAV / AIFF / FLAC / MP3 曲库<br/>
+          2. 或点 <strong>📥 导入在线歌单 / CSV</strong> 粘贴你在网上识别收藏的歌单，软件将自动配对本机文件！
+        </div>
+      `;
+      return;
+    }
+
+    const deckIds = mixer.getActiveDeckTrackIds();
+
+    grid.innerHTML = list
+      .map((t, idx) => {
+        const hasFile = Boolean(t.file_path);
+        const cls = ['track-card'];
+        if (!hasFile) cls.push('unmatched');
+        if (deckIds.a === t.id) cls.push('on-deck-a');
+        if (deckIds.b === t.id) cls.push('on-deck-b');
+
+        const extLabel = (t.file_name || '').split('.').pop().toUpperCase();
+        const fmtPill = !hasFile
+          ? `<span class="pill fmt-miss">缺本地文件</span>`
+          : t.xdj_native
+          ? `<span class="pill fmt-ok" title="${escapeHtml(t.xdj_note)}">${escapeHtml(extLabel)} ${t.sample_depth || 16}b</span>`
+          : `<span class="pill fmt-conv" title="${escapeHtml(t.xdj_note)}">${escapeHtml(extLabel)}→WAV</span>`;
+
+        const prevTrack = idx > 0 && list[idx - 1].file_path && hasFile ? list[idx - 1] : null;
+        let mixCompatDot = '';
+        let mixTooltip = '';
+        if (prevTrack) {
+          const keyOk = !prevTrack.camelot || !t.camelot || camelotCompatible(prevTrack.camelot, t.camelot);
+          const bpmDelta = prevTrack.bpm && t.bpm ? (t.bpm - prevTrack.bpm) : 0;
+          const bpmTxt = prevTrack.bpm && t.bpm ? `${bpmDelta >= 0 ? '+' : ''}${bpmDelta.toFixed(1)} BPM` : '';
+          mixCompatDot = `<span class="compat-dot ${keyOk ? 'ok' : 'warn'}"></span>`;
+          mixTooltip = `听 #${idx} → #${idx + 1} 过渡（${keyOk ? '调性和谐' : '调性跨度大，可改调或 Echo 切'}${bpmTxt ? ` · ${bpmTxt}` : ''}）`;
+        }
+
+        return `
+          <div class="${cls.join(' ')}" draggable="${state.activePlaylistId !== 'all'}" data-track-id="${escapeHtml(t.id)}">
+            <div class="track-top">
+              ${state.activePlaylistId !== 'all' ? '<span class="drag-handle" title="拖动调整排歌顺序">⋮⋮</span>' : ''}
+              <span class="order-num">${String(idx + 1).padStart(2, '0')}</span>
+              ${t.artwork_file
+                ? `<img class="track-art" src="/api/artwork/${encodeURIComponent(t.artwork_file)}" alt="" />`
+                : `<div class="track-art">♪</div>`}
+              <div class="track-head-text">
+                <div class="track-title" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</div>
+                <div class="track-artist" title="${escapeHtml(t.artist)}">${escapeHtml(t.artist)} ${t.duration ? `· ${formatTime(t.duration)}` : ''}</div>
+              </div>
+              <div class="track-core-stats">
+                <span class="stat-bpm">${t.bpm ? Number(t.bpm).toFixed(1) : '--'}</span>
+                <span class="stat-key" title="${escapeHtml(t.musical_key || '')}">${escapeHtml(t.camelot || '--')}</span>
+              </div>
+            </div>
+
+            <div class="track-badges">
+              ${hasFile && t.edm_style ? (() => {
+                const sm = STYLE_META_MAP[t.edm_style] || { short: t.edm_style, name: t.edm_style };
+                return `<span class="pill style-pill" data-cycle-style="${escapeHtml(t.id)}" title="电音风格：${escapeHtml(sm.name)}（点击切换风格，自动匹配专属 DJ 技法）">${escapeHtml(sm.short)}</span>`;
+              })() : ''}
+              ${hasFile && t.drop_profile && t.drop_profile.drop_count > 0 ? `<span class="pill drop-pill" title="检测到 ${t.drop_profile.drop_count} 个 Drop，主 Drop 位于 ${formatTime((t.drop_profile.main_drop_ms || 0) / 1000)}（冲击度 ${Math.round((t.drop_profile.drop_impact || 0) * 100)}%）">Drop ${formatTime((t.drop_profile.main_drop_ms || 0) / 1000)}</span>` : ''}
+              ${Number(t.transpose_semitones) ? `<span class="pill shifted" title="已从原调 ${escapeHtml(t.original_camelot || '--')} 转调">${Number(t.transpose_semitones) > 0 ? `+${t.transpose_semitones}` : t.transpose_semitones}st${t.original_camelot ? ` (${escapeHtml(t.original_camelot)}→${escapeHtml(t.camelot)})` : ''}</span>` : ''}
+              ${t.energy ? `<span class="pill energy">E${t.energy}</span>` : ''}
+              ${fmtPill}
+            </div>
+
+            ${hasFile ? `
+              <div class="card-wf-box" data-preview-wf="${escapeHtml(t.id)}" title="点击波形任意位置直接载入 Deck A 试听">
+                <canvas class="card-wf-canvas" data-wf-id="${escapeHtml(t.id)}" width="360" height="30"></canvas>
+                ${Array.isArray(t.phrases) && t.phrases.length > 0 ? `<div class="card-phrase-strip">${renderPhraseRibbonHtml(t.phrases, t.duration)}</div>` : ''}
+              </div>
+            ` : ''}
+
+            <div class="track-actions">
+              <div class="act-group-left">
+                ${hasFile ? `<button class="act-btn a" data-load-a="${escapeHtml(t.id)}" type="button" title="载入 Deck A">A</button>` : ''}
+                ${hasFile ? `<button class="act-btn b" data-load-b="${escapeHtml(t.id)}" type="button" title="载入 Deck B">B</button>` : ''}
+                ${prevTrack ? `<button class="act-btn mix" data-mix-prev="${escapeHtml(prevTrack.id)}" data-mix-cur="${escapeHtml(t.id)}" type="button" title="${escapeHtml(mixTooltip)}">${mixCompatDot}▶ 听衔接</button>` : ''}
+                ${!hasFile ? `<button class="act-btn bind" data-bind-file="${escapeHtml(t.id)}" type="button">绑定本地文件</button>` : ''}
+                ${!hasFile && t.source_url ? `<a class="act-btn" href="${escapeHtml(t.source_url)}" target="_blank" rel="noopener" style="text-decoration:none;" title="打开原试听/购买页面">原链接</a>` : ''}
+              </div>
+              <div class="act-group-right">
+                ${hasFile ? `<button class="act-btn" data-open-grid="${escapeHtml(t.id)}" type="button" title="Beatgrid 与乐段对齐">网格</button>` : ''}
+                ${hasFile ? `<button class="act-btn" data-open-tp="${escapeHtml(t.id)}" type="button" title="整曲改调">${Number(t.transpose_semitones) ? `${Number(t.transpose_semitones) > 0 ? `+${t.transpose_semitones}` : t.transpose_semitones}st` : '改调'}</button>` : ''}
+                ${hasFile ? `<button class="act-btn" data-bind-file="${escapeHtml(t.id)}" type="button" title="替换本地音频文件">换文件</button>` : ''}
+                <button class="act-btn del" data-remove-track="${escapeHtml(t.id)}" type="button" title="从歌单移除">×</button>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    // Render 3-band waveforms + Beatgrid bar ticks + Drop markers on every card canvas
+    grid.querySelectorAll('.card-wf-canvas').forEach((cv) => {
+      const tid = cv.getAttribute('data-wf-id');
+      const tr = list.find((x) => x.id === tid);
+      if (tr) {
+        drawThreeBandWaveform(cv, tr.waveform_ui || [], {
+          bpm: tr.bpm,
+          first_beat_ms: tr.first_beat_ms,
+          duration: tr.duration,
+          phrases: tr.phrases || [],
+          drops: tr.drop_profile?.drops || []
+        });
+      }
+    });
+
+    // Click anywhere on card waveform to instant-audition on Deck A at that exact timestamp!
+    grid.querySelectorAll('[data-preview-wf]').forEach((box) => {
+      box.style.cursor = 'pointer';
+      box.addEventListener('click', (e) => {
+        const tid = box.getAttribute('data-preview-wf');
+        const tr = state.tracks.find((x) => x.id === tid);
+        if (!tr || !tr.file_path) return;
+        const rect = box.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        const seekSec = ratio * (Number(tr.duration) || 0);
+        mixer.loadTrack('a', tr, { autoPlay: true, seekSec });
+      });
+    });
+
+    // Click style pill to cycle EDM style (immediately updates auto-mix strategy)
+    grid.querySelectorAll('[data-cycle-style]').forEach((pill) => {
+      pill.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const tid = pill.getAttribute('data-cycle-style');
+        const tr = state.tracks.find((x) => x.id === tid);
+        if (!tr) return;
+        const curIdx = STYLE_CYCLE_ORDER.indexOf(tr.edm_style || 'house');
+        const nextStyle = STYLE_CYCLE_ORDER[(curIdx + 1) % STYLE_CYCLE_ORDER.length];
+        try {
+          await api(`/api/tracks/${encodeURIComponent(tid)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ edm_style: nextStyle })
+          });
+          tr.edm_style = nextStyle;
+          renderTrackGrid();
+          const sm = STYLE_META_MAP[nextStyle];
+          showToast(`🎵 已将「${tr.title}」风格切换为 ${sm.icon} ${sm.name}`);
+        } catch (err) {
+          showToast(`切换风格失败：${err.message}`);
+        }
+      });
+    });
+
+    // Bind card buttons
+    grid.querySelectorAll('[data-load-a]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tr = state.tracks.find((x) => x.id === btn.getAttribute('data-load-a'));
+        if (tr) mixer.loadTrack('a', tr, { autoPlay: true });
+      });
+    });
+    grid.querySelectorAll('[data-load-b]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tr = state.tracks.find((x) => x.id === btn.getAttribute('data-load-b'));
+        if (tr) mixer.loadTrack('b', tr, { autoPlay: true });
+      });
+    });
+    grid.querySelectorAll('[data-open-tp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tr = state.tracks.find((x) => x.id === btn.getAttribute('data-open-tp'));
+        if (tr) openTransposeModal(tr);
+      });
+    });
+    grid.querySelectorAll('[data-open-grid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tr = state.tracks.find((x) => x.id === btn.getAttribute('data-open-grid'));
+        if (tr) openGridModal(tr);
+      });
+    });
+    grid.querySelectorAll('[data-mix-prev]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const trA = state.tracks.find((x) => x.id === btn.getAttribute('data-mix-prev'));
+        const trB = state.tracks.find((x) => x.id === btn.getAttribute('data-mix-cur'));
+        if (trA && trB) {
+          // Clicking a new track pair resets to smart auto-recommended technique for that pair's style
+          state.selectedTechnique = 'auto';
+          try {
+            const plan = await mixer.auditionPairTransition(trA, trB, { technique: 'auto' });
+            showToast(`🎧 正在演示「${plan.technique_info?.short_zh || 'DJ 混音'}」：${trA.title} → ${trB.title}`);
+          } catch (e) {
+            showToast(`预听衔接失败：${e.message}`);
+          }
+        }
+      });
+    });
+    grid.querySelectorAll('[data-bind-file]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tid = btn.getAttribute('data-bind-file');
+        const pick = await api('/api/pick-audio-file');
+        if (!pick.ok || !pick.path) return;
+        showToast('正在绑定并分析本地整首音频…');
+        await api(`/api/tracks/${encodeURIComponent(tid)}/bind-file`, {
+          method: 'POST',
+          body: JSON.stringify({ file_path: pick.path, auto_analyze: true })
+        });
+        await refreshState();
+        showToast('✅ 已绑定本机音频并完成整曲分析');
+      });
+    });
+    grid.querySelectorAll('[data-remove-track]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tid = btn.getAttribute('data-remove-track');
+        await api(`/api/playlists/${encodeURIComponent(state.activePlaylistId)}/tracks/${encodeURIComponent(tid)}`, {
+          method: 'DELETE'
+        });
+        refreshState();
+      });
+    });
+
+    // Drag & Drop: both card-to-card reorder AND OS audio-file drop directly onto a card!
+    grid.querySelectorAll('.track-card').forEach((card) => {
+      if (state.activePlaylistId !== 'all') {
+        card.addEventListener('dragstart', () => {
+          state.dragTrackId = card.getAttribute('data-track-id');
+          card.classList.add('dragging');
+        });
+        card.addEventListener('dragend', () => {
+          state.dragTrackId = null;
+          card.classList.remove('dragging');
+          grid.querySelectorAll('.drag-over, .file-drop-target').forEach((el) => {
+            el.classList.remove('drag-over', 'file-drop-target');
+          });
+        });
+      }
+      card.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        const isOsFile = e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+        if (isOsFile) {
+          card.classList.add('file-drop-target');
+        } else if (state.dragTrackId) {
+          card.classList.add('drag-over');
+        }
+      });
+      card.addEventListener('dragleave', () => {
+        card.classList.remove('drag-over', 'file-drop-target');
+      });
+      card.addEventListener('drop', async (e) => {
+        const files = e.dataTransfer?.files;
+        const targetId = card.getAttribute('data-track-id');
+        card.classList.remove('drag-over', 'file-drop-target');
+
+        // 1. OS audio file dropped directly onto this track card -> bind & analyze!
+        if (files && files.length > 0) {
+          const f = files[0];
+          if (/\.(wav|aiff|aif|flac|mp3|m4a|aac|ogg|opus|wma)$/i.test(f.name)) {
+            e.preventDefault();
+            e.stopPropagation();
+            document.getElementById('drop-overlay')?.classList.remove('visible');
+            showToast(`正在把「${f.name}」绑定到此曲目并执行整曲分析…`);
+            const fd = new FormData();
+            fd.append('file', f);
+            try {
+              const resp = await fetch(`/api/tracks/${encodeURIComponent(targetId)}/upload-audio`, { method: 'POST', body: fd });
+              const data = await resp.json();
+              if (!resp.ok) throw new Error(data.detail || 'Upload failed');
+              await refreshState();
+              showToast(`✅ 已成功绑定「${f.name}」并完成整曲分析！`);
+            } catch (err) {
+              showToast(`绑定失败：${err.message}`);
+            }
+            return;
+          }
+          return; // let window drop handler handle .djusb.json / .csv
+        }
+
+        // 2. Internal card-to-card drag reorder
+        e.preventDefault();
+        if (state.activePlaylistId === 'all' || !state.dragTrackId || state.dragTrackId === targetId) return;
+        const ids = state.tracks.map((x) => x.id);
+        const fromIdx = ids.indexOf(state.dragTrackId);
+        const toIdx = ids.indexOf(targetId);
+        if (fromIdx < 0 || toIdx < 0) return;
+        const [moved] = ids.splice(fromIdx, 1);
+        ids.splice(toIdx, 0, moved);
+        await api(`/api/playlists/${encodeURIComponent(state.activePlaylistId)}/reorder`, {
+          method: 'POST',
+          body: JSON.stringify({ track_ids: ids })
+        });
+        await refreshState();
+      });
+    });
+  }
+
+  async function pollJob(jobId, onDone) {
+    const strip = document.getElementById('job-strip');
+    const textEl = document.getElementById('job-strip-text');
+    const fillEl = document.getElementById('job-progress-fill');
+    if (strip) strip.classList.add('visible');
+
+    const timer = setInterval(async () => {
+      try {
+        const res = await api(`/api/jobs/${encodeURIComponent(jobId)}`);
+        const job = res.job;
+        const pct = job.total > 0 ? Math.round((job.current / job.total) * 100) : 10;
+        if (textEl) textEl.textContent = job.message || '';
+        if (fillEl) fillEl.style.width = `${Math.max(5, Math.min(100, pct))}%`;
+        if (job.status === 'done' || job.status === 'error') {
+          clearInterval(timer);
+          setTimeout(() => {
+            if (strip) strip.classList.remove('visible');
+          }, 2600);
+          if (onDone) onDone(job);
+        }
+      } catch {
+        clearInterval(timer);
+      }
+    }, 500);
+  }
+
+  // USB Modal helpers
+  async function refreshUsbModal() {
+    const drivesRes = await api('/api/usb/drives');
+    state.usbDrives = drivesRes.drives || [];
+    const listEl = document.getElementById('usb-drive-list');
+    const pathInput = document.getElementById('usb-custom-path');
+
+    if (listEl) {
+      if (state.usbDrives.length === 0) {
+        listEl.innerHTML = `<div style="font-size:12px;color:#94a3b8;padding:8px;">暂未检测到外接 U 盘。请插入 FAT32 / exFAT / HFS+ U 盘后点「刷新 U 盘」，或点击「📂 手动选目录」选择输出路径。</div>`;
+      } else {
+        listEl.innerHTML = state.usbDrives
+          .map((d) => {
+            const sel = state.selectedUsbPath === d.path;
+            return `
+              <div class="usb-drive-item ${sel ? 'selected' : ''} ${d.xdj_compatible ? '' : 'incompatible'}" data-usb-path="${escapeHtml(d.path)}">
+                <div>
+                  <div style="font-weight:700;font-size:13px;">💾 ${escapeHtml(d.name)} <span style="font-size:11px;color:#94a3b8;">(${escapeHtml(d.path)})</span></div>
+                  <div style="font-size:11px;color:${d.xdj_compatible ? '#6ee7b7' : '#fda4af'};margin-top:2px;">
+                    ${escapeHtml(d.filesystem)} · 剩余 ${d.free_gb} GB / 共 ${d.total_gb} GB ${d.xdj_compatible ? '· XDJ-RX3 兼容 ✅' : `· ${escapeHtml(d.warning)}`}
+                  </div>
+                </div>
+                <span class="chip-btn ${sel ? 'active' : ''}">${sel ? '已选择' : '选择'}</span>
+              </div>
+            `;
+          })
+          .join('');
+        listEl.querySelectorAll('.usb-drive-item').forEach((row) => {
+          row.addEventListener('click', () => {
+            state.selectedUsbPath = row.getAttribute('data-usb-path');
+            if (pathInput) pathInput.value = state.selectedUsbPath;
+            refreshUsbModal();
+          });
+        });
+      }
+    }
+
+    const plBox = document.getElementById('usb-playlist-checks');
+    if (plBox) {
+      plBox.innerHTML = state.playlists
+        .map(
+          (p) => `
+          <label class="usb-pl-chip">
+            <input type="checkbox" value="${escapeHtml(p.id)}" ${p.id === state.activePlaylistId || state.activePlaylistId === 'all' ? 'checked' : ''} />
+            <span>${escapeHtml(p.name)} (${p.track_count || 0})</span>
+          </label>
+        `
+        )
+        .join('');
+    }
+  }
+
+  // Wire all top-level UI events
+  document.getElementById('btn-lang')?.addEventListener('click', () => {
+    state.lang = state.lang === 'zh' ? 'en' : 'zh';
+    localStorage.setItem('djusb_lang', state.lang);
+    applyLang();
+    renderPlaylists();
+  });
+
+  document.getElementById('btn-quit')?.addEventListener('click', async () => {
+    if (!confirm('确认关闭 DJ USB Studio 并停止后台本地服务？')) return;
+    try {
+      await api('/api/shutdown', { method: 'POST' });
+    } catch {}
+    document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;color:#94a3b8;font-size:16px;">DJ USB Studio 已安全退出，你可以关闭此窗口。</div>';
+    setTimeout(() => window.close(), 300);
+  });
+
+  document.getElementById('btn-scan-folder')?.addEventListener('click', async () => {
+    const pick = await api('/api/pick-folder');
+    if (!pick.ok || !pick.path) return;
+    showToast(`正在扫描 ${pick.path} 并自动配对曲目…`);
+    try {
+      const targetPl = state.activePlaylistId === 'all' ? 'default' : state.activePlaylistId;
+      const res = await api('/api/import/folder', {
+        method: 'POST',
+        body: JSON.stringify({ folder_path: pick.path, playlist_id: targetPl, mode: 'match_and_import' })
+      });
+      await refreshState();
+      showToast(`✅ 扫描 ${res.scanned_files} 个音频：配对在线曲 ${res.matched_online} 首，新导入 ${res.imported_new} 首`);
+      // Auto-analyze newly imported tracks
+      const jobRes = await api('/api/analyze', {
+        method: 'POST',
+        body: JSON.stringify({ playlist_id: targetPl, force: false })
+      });
+      if (jobRes.total > 0) {
+        pollJob(jobRes.job_id, () => refreshState());
+      }
+    } catch (e) {
+      showToast(`扫描失败：${e.message}`);
+    }
+  });
+
+  document.getElementById('btn-analyze-all')?.addEventListener('click', async () => {
+    const jobRes = await api('/api/analyze', {
+      method: 'POST',
+      body: JSON.stringify({ playlist_id: state.activePlaylistId, force: false })
+    });
+    if (jobRes.total === 0) {
+      showToast('当前歌单中所有本地音频都已完成整曲分析 ✅');
+      return;
+    }
+    pollJob(jobRes.job_id, () => {
+      refreshState();
+      showToast('✅ 整曲 BPM / 调性 / 三频波形 / Hot Cue 分析完成！');
+    });
+  });
+
+  document.getElementById('btn-new-playlist')?.addEventListener('click', async () => {
+    const name = prompt('输入新排歌歌单名称（例如：Friday Peak Set）：');
+    if (!name || !name.trim()) return;
+    const res = await api('/api/playlists', {
+      method: 'POST',
+      body: JSON.stringify({ name: name.trim() })
+    });
+    state.activePlaylistId = res.playlist.id;
+    localStorage.setItem('djusb_pl', state.activePlaylistId);
+    refreshState();
+  });
+
+  document.getElementById('btn-clear-wheel')?.addEventListener('click', () => {
+    state.wheelKey = null;
+    renderCamelotWheel();
+    renderTrackGrid();
+  });
+
+  document.querySelectorAll('#filter-group .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.filterMode = btn.getAttribute('data-filter');
+      document.querySelectorAll('#filter-group .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      renderTrackGrid();
+    });
+  });
+
+  document.querySelectorAll('#col-switcher .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => applyCols(Number(btn.getAttribute('data-cols'))));
+  });
+
+  document.getElementById('btn-smart-sequence')?.addEventListener('click', async () => {
+    if (state.activePlaylistId === 'all') {
+      showToast('请先在左侧选择一个具体歌单再执行智能排歌');
+      return;
+    }
+    const ordered = smartSequenceTracks(state.tracks);
+    await api(`/api/playlists/${encodeURIComponent(state.activePlaylistId)}/reorder`, {
+      method: 'POST',
+      body: JSON.stringify({ track_ids: ordered.map((x) => x.id) })
+    });
+    await refreshState();
+    showToast('✨ 已按 Camelot 调性 + BPM + 能量曲线智能重排并保存！');
+  });
+
+  document.getElementById('btn-automix-set')?.addEventListener('click', () => {
+    if (mixer.setAutoMixQueue) {
+      mixer.stopAutoMix();
+      showToast('已停止整单连播混音');
+    } else {
+      const ok = mixer.startSetAutoMix(getVisibleTracks());
+      if (ok) showToast('🎧 开始按当前排歌顺序智能风格连播混音！');
+      else showToast('当前歌单需要至少 2 首已匹配本地音频');
+    }
+  });
+
+  // Real-DJ Mix Coach Library Toggle & Controls
+  document.getElementById('btn-open-coach-library')?.addEventListener('click', () => {
+    const strip = document.getElementById('mix-coach-strip');
+    if (!strip) return;
+    const willShow = !strip.classList.contains('visible');
+    strip.classList.toggle('visible', willShow);
+    if (willShow) {
+      const targetStyle = state.currentMixPlan?.effective_style || mixer.decks.b.track?.edm_style || mixer.decks.a.track?.edm_style || 'house';
+      renderStyleTechniquePicker(targetStyle, state.currentMixPlan?.active_technique || state.selectedTechnique, state.currentMixPlan?.recommended_technique || null);
+    }
+  });
+
+  document.getElementById('btn-coach-replay')?.addEventListener('click', async () => {
+    if (!mixer.decks.a.track || !mixer.decks.b.track) {
+      showToast('请先载入 Deck A 和 Deck B，或点击曲目卡片的「🎧 听衔接」');
+      return;
+    }
+    const techVal = state.currentMixPlan?.active_technique || state.selectedTechnique || 'auto';
+    try {
+      await mixer.auditionPairTransition(mixer.decks.a.track, mixer.decks.b.track, { technique: techVal });
+    } catch (err) {
+      showToast(`重演失败：${err.message}`);
+    }
+  });
+
+  document.getElementById('btn-coach-stop')?.addEventListener('click', () => {
+    mixer.stopAutoMix();
+    mixer.decks.a.audio.pause();
+    mixer.decks.b.audio.pause();
+    showToast('已停止当前混音演示');
+  });
+
+  document.getElementById('btn-coach-close')?.addEventListener('click', () => {
+    document.getElementById('mix-coach-strip')?.classList.remove('visible');
+  });
+
+  document.getElementById('btn-coach-apply-cues')?.addEventListener('click', async () => {
+    const plan = state.currentMixPlan;
+    if (!plan || !plan.suggested_cues) return;
+    try {
+      const res = await api('/api/mix/apply-cues', {
+        method: 'POST',
+        body: JSON.stringify({
+          track_a_id: plan.deck_a.track_id,
+          track_b_id: plan.deck_b.track_id,
+          track_a_out: plan.suggested_cues.track_a_out,
+          track_b_in: plan.suggested_cues.track_b_in
+        })
+      });
+      if (res.track_a && mixer.decks.a.track?.id === res.track_a.id) {
+        mixer.decks.a.track.cues = res.track_a.cues;
+        mixer._renderDeckCues('a');
+      }
+      if (res.track_b && mixer.decks.b.track?.id === res.track_b.id) {
+        mixer.decks.b.track.cues = res.track_b.cues;
+        mixer._renderDeckCues('b');
+      }
+      await refreshState();
+      showToast('✅ 已将本次混音的 Mix Out (Cue D) & Mix In (Cue A) 写入曲目，导出 XDJ-RX3 U 盘时自动带上！', 3800);
+    } catch (err) {
+      showToast(`写入 Hot Cue 失败：${err.message}`);
+    }
+  });
+
+  // Modals
+  document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById(btn.getAttribute('data-close-modal'))?.classList.remove('visible');
+    });
+  });
+
+  document.getElementById('btn-import-modal')?.addEventListener('click', () => {
+    document.getElementById('modal-import')?.classList.add('visible');
+  });
+
+  document.getElementById('btn-import-csv-file')?.addEventListener('click', () => {
+    document.getElementById('import-file-input')?.click();
+  });
+
+  document.getElementById('import-file-input')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    document.getElementById('import-textarea').value = text;
+  });
+
+  document.getElementById('btn-import-confirm')?.addEventListener('click', async () => {
+    const content = document.getElementById('import-textarea')?.value || '';
+    const plName = document.getElementById('import-playlist-name')?.value?.trim() || '';
+    if (!content.trim()) return;
+    try {
+      const res = await api('/api/import/text-or-csv', {
+        method: 'POST',
+        body: JSON.stringify({
+          content,
+          playlist_id: state.activePlaylistId === 'all' ? 'default' : state.activePlaylistId,
+          playlist_name: plName
+        })
+      });
+      document.getElementById('modal-import')?.classList.remove('visible');
+      document.getElementById('import-textarea').value = '';
+      if (res.playlist_id) state.activePlaylistId = res.playlist_id;
+      await refreshState();
+      showToast(`✅ 已导入 ${res.imported} 首，其中自动匹配本机音频 ${res.auto_matched} 首！`);
+    } catch (e) {
+      showToast(`导入失败：${e.message}`);
+    }
+  });
+
+  document.getElementById('btn-usb-modal')?.addEventListener('click', async () => {
+    document.getElementById('usb-result-box').style.display = 'none';
+    document.getElementById('modal-usb')?.classList.add('visible');
+    await refreshUsbModal();
+  });
+
+  document.getElementById('btn-refresh-usb')?.addEventListener('click', refreshUsbModal);
+
+  document.getElementById('btn-pick-usb-dir')?.addEventListener('click', async () => {
+    const pick = await api('/api/pick-folder?prompt=选择目标%20XDJ-RX3%20U%20盘或输出文件夹');
+    if (pick.ok && pick.path) {
+      state.selectedUsbPath = pick.path;
+      document.getElementById('usb-custom-path').value = pick.path;
+    }
+  });
+
+  document.getElementById('btn-start-usb-export')?.addEventListener('click', async () => {
+    const usbPath = document.getElementById('usb-custom-path')?.value?.trim();
+    if (!usbPath) {
+      showToast('请先选择目标 U 盘或导出目录');
+      return;
+    }
+    const checkedIds = [...document.querySelectorAll('#usb-playlist-checks input:checked')].map((el) => el.value);
+    if (checkedIds.length === 0) {
+      showToast('请至少勾选 1 个要写入的歌单');
+      return;
+    }
+
+    const startBtn = document.getElementById('btn-start-usb-export');
+    const resultBox = document.getElementById('usb-result-box');
+    startBtn.disabled = true;
+    resultBox.style.display = 'none';
+
+    try {
+      const jobRes = await api('/api/usb/export', {
+        method: 'POST',
+        body: JSON.stringify({ usb_path: usbPath, playlist_ids: checkedIds, clean_pioneer: true })
+      });
+      pollJob(jobRes.job_id, (job) => {
+        startBtn.disabled = false;
+        resultBox.style.display = 'block';
+        if (job.status === 'done' && job.result) {
+          const r = job.result;
+          const convHtml = r.converted_files?.length
+            ? `<div style="margin-top:6px;color:#bae6fd;">🔄 已自动转码防 E-8305（${r.converted_files.length} 首）：${escapeHtml(r.converted_files.join('；'))}</div>`
+            : '';
+          const skipHtml = r.skipped_unmatched?.length
+            ? `<div style="margin-top:6px;color:#fde68a;">⚠ 已跳过 ${r.skipped_unmatched.length} 首未匹配本地文件的曲目</div>`
+            : '';
+          resultBox.innerHTML = `
+            <strong>🎉 XDJ-RX3 U 盘写入并二进制自检 100% 通过！</strong><br/>
+            • 写入曲目：<strong>${r.exported_tracks} 首</strong>（均含三频波形 <code>.2EX</code> + 彩色波形 <code>.EXT</code> + Beatgrid/Cue <code>.DAT</code>）<br/>
+            • 写入歌单：<strong>${r.exported_playlists} 个</strong>（<code>export.pdb</code> 共 ${r.pdb_pages} 页）<br/>
+            • 同时生成备份：<code>${escapeHtml(r.xml_path)}</code><br/>
+            ${convHtml}${skipHtml}
+            <div style="margin-top:6px;font-weight:700;">👉 现在可以在系统中安全弹出 U 盘，直接插入 XDJ-RX3 碟机打碟！</div>
+          `;
+        } else {
+          resultBox.style.borderColor = 'rgba(244, 63, 94, 0.6)';
+          resultBox.style.background = 'rgba(244, 63, 94, 0.14)';
+          resultBox.textContent = job.message || '导出失败';
+        }
+      });
+    } catch (e) {
+      startBtn.disabled = false;
+      showToast(`启动导出失败：${e.message}`);
+    }
+  });
+
+  // Re-match all missing tracks against indexed music folders
+  async function runRematchMissing() {
+    showToast('正在重新扫描已关联本地目录并配对缺歌…');
+    try {
+      const res = await api('/api/rematch', { method: 'POST' });
+      await refreshState();
+      if (res.matched > 0) {
+        showToast(`✅ 成功补齐匹配 ${res.matched} 首缺歌！（共扫描 ${res.scanned} 个本地音频）`);
+        if (res.analyze_job_id) pollJob(res.analyze_job_id, () => refreshState());
+      } else {
+        showToast(`已重扫 ${res.scanned} 个本地文件，暂未发现新的匹配曲目`);
+      }
+    } catch (e) {
+      showToast(`重配失败：${e.message}`);
+    }
+  }
+  document.getElementById('btn-rematch-missing')?.addEventListener('click', runRematchMissing);
+  document.getElementById('btn-rematch-sidebar')?.addEventListener('click', runRematchMissing);
+
+  // Copy missing tracks wishlist (+ source URLs)
+  document.getElementById('btn-copy-missing')?.addEventListener('click', async () => {
+    const missing = state.tracks.filter((t) => !t.file_path);
+    if (!missing.length) return;
+    const lines = missing.map((t, i) =>
+      `${i + 1}. ${t.artist} - ${t.title}${t.source_url ? `\n   ${t.source_url}` : ''}`
+    );
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      showToast(`📋 已复制 ${missing.length} 首缺歌下载清单（含原链接）！`);
+    } catch {
+      showToast('复制失败，请手动查看缺歌列表');
+    }
+  });
+
+  // Global OS Drag & Drop anywhere on the window (.djusb.json / .csv / .txt / audio files)
+  let dragDepth = 0;
+  window.addEventListener('dragenter', (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+      dragDepth += 1;
+      document.getElementById('drop-overlay')?.classList.add('visible');
+    }
+  });
+  window.addEventListener('dragover', (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+      e.preventDefault();
+    }
+  });
+  window.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      document.getElementById('drop-overlay')?.classList.remove('visible');
+    }
+  });
+  window.addEventListener('drop', async (e) => {
+    dragDepth = 0;
+    document.getElementById('drop-overlay')?.classList.remove('visible');
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (!files.length) return;
+    e.preventDefault();
+
+    let importedPlaylists = 0;
+    let uploadedAudio = 0;
+    let boundExisting = 0;
+    const targetPl = state.activePlaylistId === 'all' ? 'default' : state.activePlaylistId;
+
+    for (const f of files) {
+      if (/\.(json|csv|txt|m3u|m3u8)$/i.test(f.name)) {
+        try {
+          const text = await f.text();
+          const res = await api('/api/import/text-or-csv', {
+            method: 'POST',
+            body: JSON.stringify({ content: text, playlist_id: targetPl })
+          });
+          if (res.playlist_id) state.activePlaylistId = res.playlist_id;
+          importedPlaylists += res.imported || 0;
+          if (res.analyze_job_id) pollJob(res.analyze_job_id, () => refreshState());
+        } catch (err) {
+          showToast(`导入 ${f.name} 失败：${err.message}`);
+        }
+      } else if (/\.(wav|aiff|aif|flac|mp3|m4a|aac|ogg|opus|wma)$/i.test(f.name)) {
+        try {
+          const fd = new FormData();
+          fd.append('file', f);
+          const resp = await fetch(`/api/playlists/${encodeURIComponent(targetPl)}/upload-audio`, { method: 'POST', body: fd });
+          const data = await resp.json();
+          if (resp.ok) {
+            uploadedAudio += 1;
+            if (data.bound_existing) boundExisting += 1;
+          }
+        } catch (err) {
+          showToast(`导入音频 ${f.name} 失败：${err.message}`);
+        }
+      }
+    }
+
+    await refreshState();
+    const msgs = [];
+    if (importedPlaylists > 0) msgs.push(`导入歌单曲目 ${importedPlaylists} 首`);
+    if (uploadedAudio > 0) msgs.push(`拖入本地音频 ${uploadedAudio} 首${boundExisting ? `（自动补齐缺歌 ${boundExisting} 首）` : ''}`);
+    if (msgs.length) showToast(`✅ ${msgs.join(' · ')}`, 3600);
+  });
+
+  // Live Chrome Extension Sync Poller (auto-refresh when Quick Music Preview pushes a crate!)
+  async function startExtensionSyncPoller() {
+    try {
+      const initSync = await api('/api/sync-status');
+      state.lastSyncRevision = initSync.revision || 0;
+    } catch {}
+    setInterval(async () => {
+      try {
+        const res = await api('/api/sync-status');
+        if (typeof res.revision === 'number' && res.revision > state.lastSyncRevision) {
+          state.lastSyncRevision = res.revision;
+          const ev = res.last_event || {};
+          if (ev.playlist_id) {
+            state.activePlaylistId = ev.playlist_id;
+            localStorage.setItem('djusb_pl', state.activePlaylistId);
+          }
+          await refreshState();
+          showToast(
+            `📥 收到 Chrome 插件推送的歌单「${ev.playlist_name || '新歌单'}」：共 ${ev.imported || 0} 首（已自动配对本机 ${ev.auto_matched || 0} 首）！`,
+            4500
+          );
+          if (ev.analyze_job_id) {
+            pollJob(ev.analyze_job_id, () => refreshState());
+          }
+        }
+      } catch {}
+    }, 2500);
+  }
+
+  // ==========================================
+  // Full-Track Key Transposer Modal
+  // ==========================================
+  function getTransposeModalContext() {
+    const tr = state.tracks.find((x) => x.id === state.transposeTrackId);
+    if (!tr) return null;
+    const origCam = tr.original_camelot || tr.camelot || '';
+    const origKey = tr.original_musical_key || tr.musical_key || CAMELOT_KEY_NAMES[origCam] || '';
+    const origBpm = Number(tr.original_bpm || tr.bpm || 0);
+    return { tr, origCam, origKey, origBpm };
+  }
+
+  function updateTransposePreview() {
+    const info = getTransposeModalContext();
+    if (!info) return;
+    const semi = Number(document.getElementById('tp-semi-slider')?.value || 0);
+    const mode = document.getElementById('tp-mode-varispeed')?.checked ? 'varispeed' : 'preserve_tempo';
+    const targetCam = shiftCamelotLocal(info.origCam, semi);
+    const targetKey = CAMELOT_KEY_NAMES[targetCam] || '';
+    const targetBpm = info.origBpm
+      ? (mode === 'varispeed' ? info.origBpm * Math.pow(2, semi / 12) : info.origBpm)
+      : 0;
+
+    const origEl = document.getElementById('tp-orig-readout');
+    const tgtEl = document.getElementById('tp-target-readout');
+    if (origEl) {
+      origEl.textContent = `${info.origCam || '--'}${info.origKey ? ` (${info.origKey})` : ''} · ${info.origBpm ? info.origBpm.toFixed(1) : '--'} BPM`;
+    }
+    if (tgtEl) {
+      const semiLabel = semi === 0 ? '原调' : `${semi > 0 ? `+${semi}` : semi} 半音`;
+      tgtEl.textContent = `${targetCam || '--'}${targetKey ? ` (${targetKey})` : ''} · ${targetBpm ? targetBpm.toFixed(1) : '--'} BPM [${semiLabel}]`;
+    }
+    const sel = document.getElementById('tp-camelot-select');
+    if (sel && String(sel.value) !== String(semi)) {
+      sel.value = String(semi);
+    }
+  }
+
+  function openTransposeModal(track) {
+    state.transposeTrackId = track.id;
+    const info = getTransposeModalContext();
+    if (!info) return;
+
+    const banner = document.getElementById('tp-track-banner');
+    if (banner) banner.textContent = `🎵 ${track.artist} - ${track.title}`;
+
+    // Identify neighboring tracks in current playlist so we can badge harmonically compatible target keys!
+    const idx = state.tracks.findIndex((x) => x.id === track.id);
+    const neighborKeys = [];
+    if (idx > 0 && state.tracks[idx - 1]?.camelot) neighborKeys.push(`上首 ${state.tracks[idx - 1].camelot}`);
+    if (idx >= 0 && idx < state.tracks.length - 1 && state.tracks[idx + 1]?.camelot) neighborKeys.push(`下首 ${state.tracks[idx + 1].camelot}`);
+    const neighborCodes = [
+      idx > 0 ? state.tracks[idx - 1]?.camelot : null,
+      idx >= 0 && idx < state.tracks.length - 1 ? state.tracks[idx + 1]?.camelot : null
+    ].filter(Boolean);
+
+    const sel = document.getElementById('tp-camelot-select');
+    if (sel) {
+      const opts = [];
+      for (let s = -6; s <= 6; s++) {
+        const cam = shiftCamelotLocal(info.origCam, s);
+        const kName = CAMELOT_KEY_NAMES[cam] || '';
+        const semiTxt = s === 0 ? '原调 (0 st)' : `${s > 0 ? `+${s}` : s} 半音`;
+        const matchesNeighbors = cam && neighborCodes.filter((nk) => camelotCompatible(nk, cam));
+        const matchTag = matchesNeighbors && matchesNeighbors.length > 0
+          ? ` ✨ 匹配相邻曲 (${matchesNeighbors.join('/')})`
+          : '';
+        opts.push(`<option value="${s}">${cam ? `${cam} (${kName}) — ` : ''}${semiTxt}${matchTag}</option>`);
+      }
+      sel.innerHTML = opts.join('');
+    }
+
+    const curSemi = Number(track.transpose_semitones || 0);
+    const curMode = track.transpose_mode === 'varispeed' ? 'varispeed' : 'preserve_tempo';
+    const slider = document.getElementById('tp-semi-slider');
+    if (slider) slider.value = String(curSemi);
+    if (sel) sel.value = String(curSemi);
+    document.getElementById('tp-mode-preserve').checked = curMode === 'preserve_tempo';
+    document.getElementById('tp-mode-varispeed').checked = curMode === 'varispeed';
+
+    const resetBtn = document.getElementById('tp-reset-orig-btn');
+    if (resetBtn) resetBtn.style.display = curSemi !== 0 ? 'inline-flex' : 'none';
+
+    updateTransposePreview();
+    document.getElementById('modal-transpose')?.classList.add('visible');
+  }
+
+  async function applyTranspose(semitones, mode, autoResequence) {
+    const tid = state.transposeTrackId;
+    if (!tid) return;
+    const applyBtn = document.getElementById('tp-apply-btn');
+    const resetBtn = document.getElementById('tp-reset-orig-btn');
+    if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = '⏳ 正在渲染整首改调音频…'; }
+    if (resetBtn) resetBtn.disabled = true;
+
+    try {
+      const res = await api(`/api/tracks/${encodeURIComponent(tid)}/transpose`, {
+        method: 'POST',
+        body: JSON.stringify({ semitones, mode })
+      });
+      document.getElementById('modal-transpose')?.classList.remove('visible');
+      await refreshState();
+
+      // Reload into Deck A/B if this track was already loaded on a deck so audio updates immediately!
+      const updated = res.track;
+      const deckIds = mixer.getActiveDeckTrackIds();
+      if (updated && deckIds.a === tid) await mixer.loadTrack('a', updated, { autoPlay: false });
+      if (updated && deckIds.b === tid) await mixer.loadTrack('b', updated, { autoPlay: false });
+
+      if (autoResequence && state.activePlaylistId !== 'all' && state.tracks.length > 1) {
+        const ordered = smartSequenceTracks(state.tracks);
+        await api(`/api/playlists/${encodeURIComponent(state.activePlaylistId)}/reorder`, {
+          method: 'POST',
+          body: JSON.stringify({ track_ids: ordered.map((x) => x.id) })
+        });
+        await refreshState();
+        showToast(`🎹 改调完成！调性已更新为 ${updated.camelot || '--'}，并已按新调性智能重排歌单！`, 4200);
+      } else {
+        showToast(
+          semitones === 0
+            ? `↺ 已恢复原曲原调（${updated.camelot || '--'}）`
+            : `🎹 整曲改调完成！新调性：${updated.camelot || '--'} · ${Number(updated.bpm || 0).toFixed(1)} BPM`,
+          3800
+        );
+      }
+    } catch (e) {
+      showToast(`改调失败：${e.message}`, 4000);
+    } finally {
+      if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = '✨ 应用改调并更新调性'; }
+      if (resetBtn) resetBtn.disabled = false;
+    }
+  }
+
+  document.getElementById('tp-semi-slider')?.addEventListener('input', updateTransposePreview);
+  document.getElementById('tp-camelot-select')?.addEventListener('change', (e) => {
+    const sl = document.getElementById('tp-semi-slider');
+    if (sl) sl.value = e.target.value;
+    updateTransposePreview();
+  });
+  document.getElementById('tp-minus-btn')?.addEventListener('click', () => {
+    const sl = document.getElementById('tp-semi-slider');
+    if (sl) { sl.value = String(Math.max(-6, Number(sl.value) - 1)); updateTransposePreview(); }
+  });
+  document.getElementById('tp-plus-btn')?.addEventListener('click', () => {
+    const sl = document.getElementById('tp-semi-slider');
+    if (sl) { sl.value = String(Math.min(6, Number(sl.value) + 1)); updateTransposePreview(); }
+  });
+  document.getElementById('tp-zero-btn')?.addEventListener('click', () => {
+    const sl = document.getElementById('tp-semi-slider');
+    if (sl) { sl.value = '0'; updateTransposePreview(); }
+  });
+  document.getElementById('tp-mode-preserve')?.addEventListener('change', updateTransposePreview);
+  document.getElementById('tp-mode-varispeed')?.addEventListener('change', updateTransposePreview);
+  document.getElementById('tp-apply-btn')?.addEventListener('click', () => {
+    const semi = Number(document.getElementById('tp-semi-slider')?.value || 0);
+    const mode = document.getElementById('tp-mode-varispeed')?.checked ? 'varispeed' : 'preserve_tempo';
+    const reseq = Boolean(document.getElementById('tp-auto-resequence')?.checked);
+    applyTranspose(semi, mode, reseq);
+  });
+  document.getElementById('tp-reset-orig-btn')?.addEventListener('click', () => {
+    const reseq = Boolean(document.getElementById('tp-auto-resequence')?.checked);
+    applyTranspose(0, 'preserve_tempo', reseq);
+  });
+
+  // ==========================================
+  // Rekordbox-Style Beatgrid & Phrase Structure Editor Modal
+  // ==========================================
+  const PHRASE_COLORS = {
+    intro: '#0ea5e9',
+    up: '#f59e0b',
+    chorus: '#f43f5e',
+    down: '#8b5cf6',
+    outro: '#14b8a6'
+  };
+  const PHRASE_CN_LABELS = {
+    intro: 'Intro (前奏)',
+    up: 'Build (铺垫/爬升)',
+    chorus: 'Drop (主段/高潮)',
+    down: 'Break (间奏/缓冲)',
+    outro: 'Outro (尾奏)'
+  };
+  const PHRASE_SHORT_LABELS = {
+    intro: 'Intro',
+    up: 'Build',
+    chorus: 'Drop',
+    down: 'Break',
+    outro: 'Outro'
+  };
+
+  function renderGridModal(tr) {
+    if (!tr) return;
+    const banner = document.getElementById('grid-track-banner');
+    if (banner) banner.textContent = `🎵 ${tr.artist} - ${tr.title}`;
+
+    const bpm = Number(tr.bpm || 0);
+    const firstMs = Number(tr.first_beat_ms || 0);
+    const dur = Number(tr.duration || 0);
+    const totalBars = bpm > 40 && dur > 0 ? Math.floor((dur - firstMs / 1000) / ((60 / bpm) * 4)) : 0;
+    const phrases = Array.isArray(tr.phrases) ? tr.phrases : [];
+
+    const summaryEl = document.getElementById('grid-summary-bar');
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <span class="pill bpm">BPM: ${bpm ? bpm.toFixed(2) : '--'}</span>
+        <span class="pill key">Bar 1.1 起点: ${firstMs} ms</span>
+        <span class="pill fmt-conv">总计约 ${totalBars} 小节</span>
+        <span class="pill fmt-ok">已对齐 ${phrases.length} 个乐段 (XDJ-RX3 PSSI ✅)</span>
+      `;
+    }
+
+    const bpmInput = document.getElementById('grid-bpm-input');
+    if (bpmInput && bpm) bpmInput.value = bpm.toFixed(2);
+
+    const cv = document.getElementById('grid-modal-canvas');
+    drawThreeBandWaveform(cv, tr.waveform_ui || [], { bpm, first_beat_ms: firstMs, duration: dur });
+
+    const ribbonEl = document.getElementById('grid-modal-phrases');
+    if (ribbonEl) {
+      ribbonEl.innerHTML = renderPhraseRibbonHtml(phrases, dur);
+      ribbonEl.querySelectorAll('.phrase-seg').forEach((seg) => {
+        seg.addEventListener('click', () => {
+          const ms = Number(seg.getAttribute('data-phrase-ms') || 0);
+          mixer.loadTrack('a', tr, { autoPlay: true, seekSec: ms / 1000 });
+        });
+      });
+    }
+
+    const listEl = document.getElementById('grid-phrase-list');
+    if (listEl) {
+      if (phrases.length === 0) {
+        listEl.innerHTML = `<div style="color:#94a3b8;font-size:12px;padding:8px;">尚未生成乐段结构，点击上方「⚡ 自动对齐第 1 拍与全曲结构」即可自动计算。</div>`;
+      } else {
+        listEl.innerHTML = phrases
+          .map(
+            (p, i) => `
+          <div class="grid-phrase-row">
+            <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">
+              <span class="grid-phrase-dot" style="background:${PHRASE_COLORS[p.kind] || '#38bdf8'};"></span>
+              <strong>#${i + 1}</strong>
+              <span>Bar ${p.start_bar || 1} (${p.bars || 4} 小节)</span>
+              <span style="color:#94a3b8;font-variant-numeric:tabular-nums;">${formatTime((p.start_ms || 0) / 1000)} → ${formatTime((p.end_ms || 0) / 1000)}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <select class="text-input grid-phrase-kind-sel" data-p-idx="${i}" style="width:140px;height:26px;padding:0 6px;font-size:11px;">
+                ${Object.entries(PHRASE_CN_LABELS)
+                  .map(([k, lbl]) => `<option value="${k}" ${p.kind === k ? 'selected' : ''}>${lbl}</option>`)
+                  .join('')}
+              </select>
+              <button class="chip-btn grid-phrase-play" data-ms="${p.start_ms || 0}" type="button">▶ 试听</button>
+            </div>
+          </div>
+        `
+          )
+          .join('');
+
+        listEl.querySelectorAll('.grid-phrase-play').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const ms = Number(btn.getAttribute('data-ms') || 0);
+            mixer.loadTrack('a', tr, { autoPlay: true, seekSec: ms / 1000 });
+          });
+        });
+
+        listEl.querySelectorAll('.grid-phrase-kind-sel').forEach((sel) => {
+          sel.addEventListener('change', async () => {
+            const pIdx = Number(sel.getAttribute('data-p-idx'));
+            const nextPhrases = phrases.map((item, idx) =>
+              idx === pIdx ? { ...item, kind: sel.value, label: PHRASE_SHORT_LABELS[sel.value] || sel.value } : item
+            );
+            const res = await api(`/api/tracks/${encodeURIComponent(tr.id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ phrases: nextPhrases })
+            });
+            await refreshState();
+            renderGridModal(res.track);
+            const deckIds = mixer.getActiveDeckTrackIds();
+            if (deckIds.a === tr.id) mixer._renderDeckFull('a');
+            if (deckIds.b === tr.id) mixer._renderDeckFull('b');
+            showToast('✅ 乐段标签已更新（将同步写入 XDJ-RX3 PSSI）');
+          });
+        });
+      }
+    }
+  }
+
+  function openGridModal(track) {
+    state.gridTrackId = track.id;
+    renderGridModal(track);
+    document.getElementById('modal-grid')?.classList.add('visible');
+  }
+
+  async function runGridAlign(payload, toastLabel) {
+    const tid = state.gridTrackId;
+    if (!tid) return;
+    showToast('⏳ 正在重算节奏网格与乐段对齐…');
+    try {
+      const res = await api(`/api/tracks/${encodeURIComponent(tid)}/grid-align`, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      await refreshState();
+      renderGridModal(res.track);
+      const deckIds = mixer.getActiveDeckTrackIds();
+      if (deckIds.a === tid) { mixer.decks.a.track = res.track; mixer._renderDeckFull('a'); }
+      if (deckIds.b === tid) { mixer.decks.b.track = res.track; mixer._renderDeckFull('b'); }
+      showToast(toastLabel || `✅ 网格与 ${res.track.phrases?.length || 0} 个乐段已对齐！`);
+    } catch (e) {
+      showToast(`网格对齐失败：${e.message}`);
+    }
+  }
+
+  document.getElementById('grid-auto-btn')?.addEventListener('click', () => {
+    runGridAlign({ action: 'auto', update_cues: true }, '⚡ 已自动对齐 Bar 1.1 第 1 拍、乐段结构与 Hot Cue！');
+  });
+  document.getElementById('grid-set-11-btn')?.addEventListener('click', () => {
+    const curMs = Math.round((mixer.decks.a.audio?.currentTime || 0) * 1000);
+    runGridAlign({ action: 'set_downbeat', time_ms: curMs, update_cues: true }, `📍 已将 ${formatTime(curMs / 1000)} 设为 Bar 1.1 并重对齐全曲结构！`);
+  });
+  document.getElementById('grid-nudge-l-btn')?.addEventListener('click', () => runGridAlign({ action: 'nudge', delta_ms: -10, update_cues: true }));
+  document.getElementById('grid-nudge-r-btn')?.addEventListener('click', () => runGridAlign({ action: 'nudge', delta_ms: 10, update_cues: true }));
+  document.getElementById('grid-beat-l-btn')?.addEventListener('click', () => runGridAlign({ action: 'shift_beat', delta_beats: -1, update_cues: true }));
+  document.getElementById('grid-beat-r-btn')?.addEventListener('click', () => runGridAlign({ action: 'shift_beat', delta_beats: 1, update_cues: true }));
+  document.getElementById('grid-bpm-half-btn')?.addEventListener('click', () => {
+    const inp = document.getElementById('grid-bpm-input');
+    if (inp && Number(inp.value) > 0) inp.value = (Number(inp.value) / 2).toFixed(2);
+  });
+  document.getElementById('grid-bpm-double-btn')?.addEventListener('click', () => {
+    const inp = document.getElementById('grid-bpm-input');
+    if (inp && Number(inp.value) > 0) inp.value = (Number(inp.value) * 2).toFixed(2);
+  });
+  document.getElementById('grid-bpm-minus-btn')?.addEventListener('click', () => {
+    const inp = document.getElementById('grid-bpm-input');
+    if (inp) inp.value = Math.max(50, Number(inp.value) - 0.1).toFixed(2);
+  });
+  document.getElementById('grid-bpm-plus-btn')?.addEventListener('click', () => {
+    const inp = document.getElementById('grid-bpm-input');
+    if (inp) inp.value = Math.min(220, Number(inp.value) + 0.1).toFixed(2);
+  });
+  document.getElementById('grid-bpm-apply-btn')?.addEventListener('click', () => {
+    const bpm = Number(document.getElementById('grid-bpm-input')?.value || 0);
+    if (bpm >= 50 && bpm <= 220) {
+      runGridAlign({ action: 'set_bpm', bpm, update_cues: true }, `✅ BPM 已设为 ${bpm.toFixed(2)} 并重对齐乐段网格！`);
+    }
+  });
+
+  // Boot
+  applyLang();
+  applyCols(state.gridCols);
+  refreshState().catch((e) => showToast(`加载失败：${e.message}`));
+  startExtensionSyncPoller();
+})();

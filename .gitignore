@@ -1,0 +1,28 @@
+# Personal user library, local audio, handoff notes & logs (NEVER commit!)
+data/
+HANDOFF.md
+*.db
+*.db-journal
+*.log
+server.pid
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Compiled/local macOS app bundle & release builds
+DJ USB Studio.app/
+dist/
+build/
+*.zip
+*.dmg
+
+# OS & Editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
