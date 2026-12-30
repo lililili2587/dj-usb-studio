@@ -1507,24 +1507,51 @@
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(w / 2 - 1, 0, 2, h);
 
-      // Live Beat Phase Lock Readout
+      // Live Beat Phase Lock Readout (throttled & smoothed so it never jitters or reflows)
       const lockEl = document.getElementById('phase-lock-pill');
       if (lockEl) {
-        if (dA.track?.bpm && dB.track?.bpm && (!dA.audio.paused || !dB.audio.paused)) {
-          const beatA = 60.0 / (dA.track.bpm * (dA.rate || 1.0));
-          const beatB = 60.0 / (dB.track.bpm * (dB.rate || 1.0));
-          const pA = (((curA - (dA.track.first_beat_ms || 0) / 1000) / beatA) % 1 + 1) % 1;
-          const pB = (((curB - (dB.track.first_beat_ms || 0) / 1000) / beatB) % 1 + 1) % 1;
-          let diff = pB - pA;
-          if (diff > 0.5) diff -= 1;
-          if (diff < -0.5) diff += 1;
-          const diffMs = Math.round(diff * beatA * 1000);
-          const locked = Math.abs(diffMs) <= 28;
-          lockEl.textContent = locked ? `PHASE LOCKED (${diffMs >= 0 ? '+' : ''}${diffMs}ms)` : `相位差 ${diffMs >= 0 ? '+' : ''}${diffMs}ms`;
-          lockEl.classList.toggle('locked', locked);
-        } else {
-          lockEl.textContent = 'PHASE METER · 上下双轨对拍';
-          lockEl.classList.remove('locked');
+        const nowTs = performance.now();
+        if (!this._lastPhaseUiTs || nowTs - this._lastPhaseUiTs >= 110) {
+          this._lastPhaseUiTs = nowTs;
+          const aPlaying = Boolean(dA.track?.bpm && !dA.audio.paused && !dA.audio.ended);
+          const bPlaying = Boolean(dB.track?.bpm && !dB.audio.paused && !dB.audio.ended);
+
+          let nextText = 'PHASE METER · 上下双轨对拍';
+          let nextLocked = false;
+
+          if (aPlaying && bPlaying) {
+            // audio.currentTime advances in original track seconds, so divide by track beat duration (60 / bpm).
+            const trackBeatA = 60.0 / Number(dA.track.bpm);
+            const trackBeatB = 60.0 / Number(dB.track.bpm);
+            const pA = (((curA - (Number(dA.track.first_beat_ms) || 0) / 1000) / trackBeatA) % 1 + 1) % 1;
+            const pB = (((curB - (Number(dB.track.first_beat_ms) || 0) / 1000) / trackBeatB) % 1 + 1) % 1;
+            let diff = pB - pA;
+            if (diff > 0.5) diff -= 1;
+            if (diff < -0.5) diff += 1;
+            // Convert beat phase offset to real wall-clock milliseconds using Deck A's live beat duration
+            const wallBeatMsA = (60.0 / (Number(dA.track.bpm) * (dA.rate || 1.0))) * 1000.0;
+            const rawMs = diff * wallBeatMsA;
+            // Gentle smoothing (reset if wrapped across +/- half beat)
+            if (this._smoothPhaseMs == null || Math.abs(rawMs - this._smoothPhaseMs) > wallBeatMsA * 0.35) {
+              this._smoothPhaseMs = rawMs;
+            } else {
+              this._smoothPhaseMs = this._smoothPhaseMs * 0.65 + rawMs * 0.35;
+            }
+            const diffMs = Math.round(this._smoothPhaseMs);
+            // Hysteresis prevents rapid locked/unlocked flickering right on the threshold
+            nextLocked = this._phaseWasLocked ? Math.abs(diffMs) <= 36 : Math.abs(diffMs) <= 25;
+            this._phaseWasLocked = nextLocked;
+            const sign = diffMs >= 0 ? '+' : '';
+            nextText = nextLocked ? `PHASE LOCKED (${sign}${diffMs}ms)` : `PHASE OFFSET ${sign}${diffMs}ms`;
+          } else {
+            this._smoothPhaseMs = null;
+            this._phaseWasLocked = false;
+            if (aPlaying && dB.track) nextText = 'DECK A 播放 · B 待命锁拍';
+            else if (bPlaying && dA.track) nextText = 'DECK B 播放 · A 暂停';
+          }
+
+          if (lockEl.textContent !== nextText) lockEl.textContent = nextText;
+          lockEl.classList.toggle('locked', nextLocked);
         }
       }
     }
