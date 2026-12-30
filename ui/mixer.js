@@ -77,11 +77,102 @@
     return last;
   }
 
+  function syncCanvasDpr(canvas) {
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.max(1, Math.round(rect.width || canvas.clientWidth || Number(canvas.getAttribute('width')) || 300));
+    const cssH = Math.max(1, Math.round(rect.height || canvas.clientHeight || Number(canvas.getAttribute('height')) || 48));
+    const dpr = Math.min(2, Math.max(1, global.devicePixelRatio || 1));
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w: cssW, h: cssH, dpr };
+  }
+
+  function extractHdThreeBandFromPcm(samples, sr, fps = 120) {
+    const n = samples.length;
+    if (!n || sr <= 0) return null;
+    const duration = n / sr;
+    const nCols = Math.max(64, Math.ceil(duration * fps));
+    const spc = n / nCols; // samples per column
+    const alphaLow = 1 - Math.exp(-2 * Math.PI * 240 / sr);
+    const alphaHigh = 1 - Math.exp(-2 * Math.PI * 2600 / sr);
+    let lpLow = 0;
+    let lpHigh = 0;
+    const rawL = new Float32Array(nCols);
+    const rawM = new Float32Array(nCols);
+    const rawH = new Float32Array(nCols);
+    const totals = new Float32Array(nCols);
+
+    for (let c = 0; c < nCols; c++) {
+      const s0 = Math.floor(c * spc);
+      const s1 = Math.min(n, Math.max(s0 + 1, Math.floor((c + 1) * spc)));
+      let pL = 0, pM = 0, pH = 0;
+      const stride = Math.max(1, Math.floor((s1 - s0) / 96));
+      for (let i = s0; i < s1; i += stride) {
+        const x = samples[i];
+        lpLow += alphaLow * (x - lpLow);
+        lpHigh += alphaHigh * (x - lpHigh);
+        const low = Math.abs(lpLow);
+        const high = Math.abs(x - lpHigh);
+        const mid = Math.abs(lpHigh - lpLow);
+        if (low > pL) pL = low;
+        if (mid > pM) pM = mid;
+        if (high > pH) pH = high;
+      }
+      rawL[c] = pL;
+      rawM[c] = pM;
+      rawH[c] = pH;
+      totals[c] = pL + pM + pH;
+    }
+
+    // 98th-percentile peak normalization so loud kicks & crisp transients pop cleanly
+    const sorted = Float32Array.from(totals).sort();
+    const p98 = sorted[Math.min(nCols - 1, Math.floor(nCols * 0.98))] || 1e-4;
+    const normL = Math.max(1e-4, p98 * 0.52);
+    const normM = Math.max(1e-4, p98 * 0.44);
+    const normH = Math.max(1e-4, p98 * 0.34);
+
+    const data = new Uint8Array(nCols * 3);
+    for (let c = 0; c < nCols; c++) {
+      const o = c * 3;
+      data[o] = Math.min(255, Math.round(Math.min(1, rawL[c] / normL) * 255));
+      data[o + 1] = Math.min(255, Math.round(Math.min(1, rawM[c] / normM) * 255));
+      data[o + 2] = Math.min(255, Math.round(Math.min(1, rawH[c] / normH) * 255));
+    }
+    return { fps, duration, nCols, data };
+  }
+
+  function downsampleHdToOverview(hd, bins = 1200) {
+    if (!hd || !hd.data || !hd.nCols) return [];
+    const out = new Array(bins);
+    const ratio = hd.nCols / bins;
+    for (let b = 0; b < bins; b++) {
+      const i0 = Math.floor(b * ratio);
+      const i1 = Math.min(hd.nCols, Math.max(i0 + 1, Math.floor((b + 1) * ratio)));
+      let mL = 0, mM = 0, mH = 0;
+      for (let i = i0; i < i1; i++) {
+        const o = i * 3;
+        if (hd.data[o] > mL) mL = hd.data[o];
+        if (hd.data[o + 1] > mM) mM = hd.data[o + 1];
+        if (hd.data[o + 2] > mH) mH = hd.data[o + 2];
+      }
+      out[b] = [Math.round((mL / 255) * 100), Math.round((mM / 255) * 100), Math.round((mH / 255) * 100)];
+    }
+    return out;
+  }
+
   function drawThreeBandWaveform(canvas, waveformUi, gridMeta = null) {
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width;
-    const h = canvas.height;
+    const synced = syncCanvasDpr(canvas);
+    if (!synced) return;
+    const { ctx, w, h } = synced;
+    const midY = h * 0.5;
     ctx.clearRect(0, 0, w, h);
 
     if (gridMeta && gridMeta.mixZone && gridMeta.duration > 1) {
@@ -92,8 +183,8 @@
       ctx.fillStyle = isOut ? 'rgba(56, 189, 248, 0.16)' : 'rgba(16, 185, 129, 0.18)';
       ctx.fillRect(x0, 0, x1 - x0, h);
       ctx.strokeStyle = isOut ? 'rgba(56, 189, 248, 0.85)' : 'rgba(16, 185, 129, 0.9)';
-      ctx.lineWidth = 1.25;
-      ctx.strokeRect(x0 + 0.5, 0.5, Math.max(2, x1 - x0 - 1), h - 1);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.floor(x0) + 0.5, 0.5, Math.max(2, Math.floor(x1 - x0) - 1), h - 1);
 
       if (gridMeta.mixZone.label && h >= 44) {
         ctx.fillStyle = isOut ? '#7dd3fc' : '#6ee7b7';
@@ -103,32 +194,92 @@
     }
 
     ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
-    ctx.fillRect(0, h / 2 - 0.5, w, 1);
+    ctx.fillRect(0, Math.floor(midY) + 0.5, w, 0.8);
 
-    if (Array.isArray(waveformUi) && waveformUi.length > 0) {
+    // Prefer high-res 120 cols/sec cache if available for this track
+    const hd = gridMeta && gridMeta.trackId && global.__DJ_HD_WAVE_CACHE__
+      ? global.__DJ_HD_WAVE_CACHE__.get(gridMeta.trackId)
+      : null;
+
+    const cols = Math.max(1, Math.floor(w)); // 1 crisp CSS pixel (2 Retina px) per column!
+    if (hd && hd.nCols > 0) {
+      const ratio = hd.nCols / cols;
+      for (let px = 0; px < cols; px++) {
+        const i0 = Math.floor(px * ratio);
+        const i1 = Math.min(hd.nCols, Math.max(i0 + 1, Math.floor((px + 1) * ratio)));
+        let mL = 0, mM = 0, mH = 0;
+        for (let i = i0; i < i1; i++) {
+          const o = i * 3;
+          if (hd.data[o] > mL) mL = hd.data[o];
+          if (hd.data[o + 1] > mM) mM = hd.data[o + 1];
+          if (hd.data[o + 2] > mH) mH = hd.data[o + 2];
+        }
+        const low = mL / 255;
+        const mid = mM / 255;
+        const high = mH / 255;
+
+        const hLow = Math.max(0.8, low * (h * 0.47));
+        const hMid = Math.max(0.6, mid * (h * 0.37));
+        const hHigh = Math.max(0.5, high * (h * 0.23));
+
+        ctx.fillStyle = 'rgba(37, 145, 255, 0.92)';
+        ctx.fillRect(px, midY - hLow, 1, hLow * 2);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.82)';
+        ctx.fillRect(px, midY - hMid, 1, hMid * 2);
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.9)';
+        ctx.fillRect(px, midY - hHigh, 1, hHigh * 2);
+      }
+    } else if (Array.isArray(waveformUi) && waveformUi.length > 0) {
       const n = waveformUi.length;
-      const step = w / n;
-      const bw = Math.max(1, step * 0.72);
+      if (n >= cols) {
+        // Peak-preserving max pooling when source has >= 1 bin per pixel
+        const ratio = n / cols;
+        for (let px = 0; px < cols; px++) {
+          const i0 = Math.floor(px * ratio);
+          const i1 = Math.min(n, Math.max(i0 + 1, Math.floor((px + 1) * ratio)));
+          let mL = 0, mM = 0, mH = 0;
+          for (let i = i0; i < i1; i++) {
+            const tr = waveformUi[i] || [0, 0, 0];
+            if (tr[0] > mL) mL = tr[0];
+            if (tr[1] > mM) mM = tr[1];
+            if (tr[2] > mH) mH = tr[2];
+          }
+          const hLow = Math.max(0.8, (Math.min(100, mL) / 100) * (h * 0.47));
+          const hMid = Math.max(0.6, (Math.min(100, mM) / 100) * (h * 0.37));
+          const hHigh = Math.max(0.5, (Math.min(100, mH) / 100) * (h * 0.23));
 
-      for (let i = 0; i < n; i++) {
-        const triple = waveformUi[i] || [0, 0, 0];
-        const low = Math.min(100, Number(triple[0]) || 0) / 100;
-        const mid = Math.min(100, Number(triple[1]) || 0) / 100;
-        const high = Math.min(100, Number(triple[2]) || 0) / 100;
-        const x = i * step;
+          ctx.fillStyle = 'rgba(37, 145, 255, 0.92)';
+          ctx.fillRect(px, midY - hLow, 1, hLow * 2);
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.82)';
+          ctx.fillRect(px, midY - hMid, 1, hMid * 2);
+          ctx.fillStyle = 'rgba(241, 245, 249, 0.9)';
+          ctx.fillRect(px, midY - hHigh, 1, hHigh * 2);
+        }
+      } else {
+        // Smooth sub-pixel interpolation for legacy lower-res overview arrays
+        const barStep = 1.5;
+        for (let px = 0; px < w; px += barStep) {
+          const fIdx = (px / Math.max(1, w)) * (n - 1);
+          const i0 = Math.floor(fIdx);
+          const i1 = Math.min(n - 1, i0 + 1);
+          const frac = fIdx - i0;
+          const a = waveformUi[i0] || [0, 0, 0];
+          const b = waveformUi[i1] || [0, 0, 0];
+          const low = Math.min(100, a[0] + (b[0] - a[0]) * frac) / 100;
+          const mid = Math.min(100, a[1] + (b[1] - a[1]) * frac) / 100;
+          const high = Math.min(100, a[2] + (b[2] - a[2]) * frac) / 100;
 
-        const hLow = Math.max(1, low * (h * 0.47));
-        const hMid = Math.max(1, mid * (h * 0.38));
-        const hHigh = Math.max(1, high * (h * 0.25));
+          const hLow = Math.max(0.8, low * (h * 0.47));
+          const hMid = Math.max(0.6, mid * (h * 0.37));
+          const hHigh = Math.max(0.5, high * (h * 0.23));
 
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.9)';
-        ctx.fillRect(x, h / 2 - hLow, bw, hLow * 2);
-
-        ctx.fillStyle = 'rgba(245, 158, 11, 0.78)';
-        ctx.fillRect(x, h / 2 - hMid, bw, hMid * 2);
-
-        ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
-        ctx.fillRect(x, h / 2 - hHigh, bw, hHigh * 2);
+          ctx.fillStyle = 'rgba(37, 145, 255, 0.92)';
+          ctx.fillRect(px, midY - hLow, 1.15, hLow * 2);
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.82)';
+          ctx.fillRect(px, midY - hMid, 1.15, hMid * 2);
+          ctx.fillStyle = 'rgba(241, 245, 249, 0.9)';
+          ctx.fillRect(px, midY - hHigh, 1.15, hHigh * 2);
+        }
       }
     }
 
@@ -141,12 +292,12 @@
       for (let barIdx = 0; ; barIdx += barStep) {
         const tSec = firstSec + barIdx * barSec;
         if (tSec > gridMeta.duration) break;
-        const x = (tSec / gridMeta.duration) * w;
+        const x = Math.round((tSec / gridMeta.duration) * w) + 0.5;
         const isPhraseBar = barIdx % 8 === 0;
-        ctx.fillStyle = isPhraseBar ? 'rgba(244, 63, 94, 0.85)' : 'rgba(248, 250, 252, 0.26)';
-        ctx.fillRect(x, 0, isPhraseBar ? 1.5 : 1, isPhraseBar ? h : 7);
+        ctx.fillStyle = isPhraseBar ? 'rgba(244, 63, 94, 0.82)' : 'rgba(248, 250, 252, 0.25)';
+        ctx.fillRect(x, 0, isPhraseBar ? 1 : 1, isPhraseBar ? h : 6);
         if (!isPhraseBar) {
-          ctx.fillRect(x, h - 7, 1, 7);
+          ctx.fillRect(x, h - 6, 1, 6);
         }
       }
 
@@ -156,13 +307,13 @@
       drops.forEach((d, idx) => {
         const stSec = (Number(d.start_ms) || 0) / 1000;
         if (stSec <= 0 || stSec >= gridMeta.duration) return;
-        const x = (stSec / gridMeta.duration) * w;
+        const x = Math.round((stSec / gridMeta.duration) * w) + 0.5;
         ctx.fillStyle = 'rgba(249, 115, 22, 0.95)';
-        ctx.fillRect(x - 0.75, 0, 2, h);
+        ctx.fillRect(x - 0.5, 0, 1.5, h);
         ctx.beginPath();
-        ctx.moveTo(x, h - 7);
-        ctx.lineTo(x - 4, h);
-        ctx.lineTo(x + 4, h);
+        ctx.moveTo(x, h - 6);
+        ctx.lineTo(x - 3.5, h);
+        ctx.lineTo(x + 3.5, h);
         ctx.closePath();
         ctx.fill();
         if (h >= 44) {
@@ -206,6 +357,8 @@
       this._mixRunSeq = 0; // Monotonic anti-reentrancy token for async transition launches
       this.metronomeEnabled = false;
       this._lastMetroBeat = -9999;
+      if (!global.__DJ_HD_WAVE_CACHE__) global.__DJ_HD_WAVE_CACHE__ = new Map();
+      this._hdDecodeInFlight = new Set();
       this.decks = {
         a: this._createDeckState('a', 1.0),
         b: this._createDeckState('b', 1.0)
@@ -566,11 +719,14 @@
       d.track = track;
       if (!preserveMixZone) d.mixZone = null;
       d.audio.pause();
-      d.audio.src = typeof global.__DJ_RESOLVE_AUDIO_URL__ === 'function'
+      const audioSrc = typeof global.__DJ_RESOLVE_AUDIO_URL__ === 'function'
         ? global.__DJ_RESOLVE_AUDIO_URL__(track.id)
         : `/api/audio/${encodeURIComponent(track.id)}?t=${Date.now()}`;
+      d.audio.src = audioSrc;
       d.audio.load();
       this._resetDeckFx(key);
+      // Kick off non-blocking 120 cols/sec HD detail waveform extraction for crystal-clear zoom/phase rendering
+      this._ensureHdWaveform(track, audioSrc, key);
 
       await new Promise((resolve) => {
         let doneFlag = false;
@@ -1086,6 +1242,7 @@
         t?.waveform_ui || [],
         t
           ? {
+              trackId: t.id,
               bpm: t.bpm,
               first_beat_ms: t.first_beat_ms,
               duration: dur,
@@ -1394,18 +1551,63 @@
       }
     }
 
-    _drawScrollingTrackLane(ctx, track, curSec, durSec, yTop, laneH, windowSec, laneLabel, accentColor) {
-      const w = ctx.canvas.width;
+    _ensureHdWaveform(track, audioUrl, deckKey = null) {
+      if (!track || !track.id || !audioUrl) return;
+      const cache = global.__DJ_HD_WAVE_CACHE__;
+      if (cache.has(track.id) || this._hdDecodeInFlight.has(track.id)) return;
+      this._hdDecodeInFlight.add(track.id);
+
+      (async () => {
+        try {
+          const resp = await fetch(audioUrl);
+          if (!resp.ok) return;
+          const arrBuf = await resp.arrayBuffer();
+          const AudioCtx = global.AudioContext || global.webkitAudioContext;
+          const tmpCtx = new AudioCtx();
+          let audioBuf = null;
+          try {
+            audioBuf = await tmpCtx.decodeAudioData(arrBuf);
+          } finally {
+            tmpCtx.close().catch(() => {});
+          }
+          if (!audioBuf || !audioBuf.length) return;
+          const ch0 = audioBuf.getChannelData(0);
+          const hd = extractHdThreeBandFromPcm(ch0, audioBuf.sampleRate, 120);
+          if (!hd) return;
+
+          // Keep LRU cache bounded (max 14 tracks ~ 700 KB total)
+          if (cache.size >= 14) {
+            const oldestKey = cache.keys().next().value;
+            if (oldestKey) cache.delete(oldestKey);
+          }
+          cache.set(track.id, hd);
+
+          // Upgrade overview waveform if track had legacy low-res 180 bins
+          if (!Array.isArray(track.waveform_ui) || track.waveform_ui.length < 400) {
+            track.waveform_ui = downsampleHdToOverview(hd, 1200);
+          }
+          if (deckKey && this.decks[deckKey]?.track?.id === track.id) {
+            this._renderDeckFull(deckKey);
+          }
+        } catch {
+          // Non-fatal: overview fallback remains active
+        } finally {
+          this._hdDecodeInFlight.delete(track.id);
+        }
+      })();
+    }
+
+    _drawScrollingTrackLane(ctx, w, track, curSec, durSec, yTop, laneH, windowSec, laneLabel, accentColor) {
       const midY = yTop + laneH * 0.5;
       const halfWin = windowSec * 0.5;
       const tStart = curSec - halfWin;
       const tEnd = curSec + halfWin;
 
-      // Subtle lane background & centerline
+      // Subtle lane background & crisp 1px centerline
       ctx.fillStyle = 'rgba(255,255,255,0.02)';
       ctx.fillRect(0, yTop, w, laneH);
-      ctx.fillStyle = 'rgba(255,255,255,0.07)';
-      ctx.fillRect(0, midY - 0.5, w, 1);
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(0, Math.floor(midY) + 0.5, w, 0.8);
 
       if (!track || durSec <= 0.5) {
         ctx.fillStyle = '#4b5563';
@@ -1414,38 +1616,67 @@
         return;
       }
 
-      // Draw interpolated 3-band waveform across visible window
-      const wf = Array.isArray(track.waveform_ui) ? track.waveform_ui : [];
-      if (wf.length > 1) {
-        const cols = Math.min(240, Math.floor(w / 3));
-        const colW = w / cols;
-        for (let i = 0; i < cols; i++) {
-          const t = tStart + (i / cols) * windowSec;
-          if (t < 0 || t > durSec) continue;
-          const fIdx = (t / durSec) * (wf.length - 1);
-          const i0 = Math.floor(fIdx);
-          const i1 = Math.min(wf.length - 1, i0 + 1);
-          const frac = fIdx - i0;
-          const a = wf[i0] || [0, 0, 0];
-          const b = wf[i1] || [0, 0, 0];
-          const low = (a[0] + (b[0] - a[0]) * frac) / 100;
-          const mid = (a[1] + (b[1] - a[1]) * frac) / 100;
-          const high = (a[2] + (b[2] - a[2]) * frac) / 100;
-          const x = i * colW;
+      // Draw crisp 1px-per-column 3-band waveform (prefers 120 cols/sec HD buffer!)
+      const hd = global.__DJ_HD_WAVE_CACHE__ ? global.__DJ_HD_WAVE_CACHE__.get(track.id) : null;
+      const cols = Math.max(1, Math.floor(w));
+      const secPerPx = windowSec / cols;
 
-          const hL = Math.max(1, low * (laneH * 0.44));
-          const hM = Math.max(1, mid * (laneH * 0.34));
-          const hH = Math.max(1, high * (laneH * 0.22));
-          ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
-          ctx.fillRect(x, midY - hL, Math.max(1.5, colW * 0.78), hL * 2);
-          ctx.fillStyle = 'rgba(245, 158, 11, 0.75)';
-          ctx.fillRect(x, midY - hM, Math.max(1.5, colW * 0.78), hM * 2);
-          ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
-          ctx.fillRect(x, midY - hH, Math.max(1.5, colW * 0.78), hH * 2);
+      if (hd && hd.nCols > 0) {
+        const fps = hd.fps;
+        const data = hd.data;
+        const maxCol = hd.nCols - 1;
+        for (let px = 0; px < cols; px++) {
+          const t0 = tStart + px * secPerPx;
+          if (t0 + secPerPx < 0 || t0 > durSec) continue;
+          const c0 = Math.max(0, Math.floor(t0 * fps));
+          const c1 = Math.min(maxCol, Math.max(c0, Math.floor((t0 + secPerPx) * fps)));
+          let mL = 0, mM = 0, mH = 0;
+          for (let c = c0; c <= c1; c++) {
+            const o = c * 3;
+            if (data[o] > mL) mL = data[o];
+            if (data[o + 1] > mM) mM = data[o + 1];
+            if (data[o + 2] > mH) mH = data[o + 2];
+          }
+          const hL = Math.max(0.8, (mL / 255) * (laneH * 0.45));
+          const hM = Math.max(0.6, (mM / 255) * (laneH * 0.35));
+          const hH = Math.max(0.5, (mH / 255) * (laneH * 0.22));
+          ctx.fillStyle = 'rgba(37, 145, 255, 0.92)';
+          ctx.fillRect(px, midY - hL, 1, hL * 2);
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.84)';
+          ctx.fillRect(px, midY - hM, 1, hM * 2);
+          ctx.fillStyle = 'rgba(241, 245, 249, 0.92)';
+          ctx.fillRect(px, midY - hH, 1, hH * 2);
+        }
+      } else {
+        const wf = Array.isArray(track.waveform_ui) ? track.waveform_ui : [];
+        if (wf.length > 1) {
+          for (let px = 0; px < cols; px += 1.5) {
+            const t = tStart + px * secPerPx;
+            if (t < 0 || t > durSec) continue;
+            const fIdx = (t / durSec) * (wf.length - 1);
+            const i0 = Math.floor(fIdx);
+            const i1 = Math.min(wf.length - 1, i0 + 1);
+            const frac = fIdx - i0;
+            const a = wf[i0] || [0, 0, 0];
+            const b = wf[i1] || [0, 0, 0];
+            const low = (a[0] + (b[0] - a[0]) * frac) / 100;
+            const mid = (a[1] + (b[1] - a[1]) * frac) / 100;
+            const high = (a[2] + (b[2] - a[2]) * frac) / 100;
+
+            const hL = Math.max(0.8, low * (laneH * 0.45));
+            const hM = Math.max(0.6, mid * (laneH * 0.35));
+            const hH = Math.max(0.5, high * (laneH * 0.22));
+            ctx.fillStyle = 'rgba(37, 145, 255, 0.9)';
+            ctx.fillRect(px, midY - hL, 1.15, hL * 2);
+            ctx.fillStyle = 'rgba(245, 158, 11, 0.8)';
+            ctx.fillRect(px, midY - hM, 1.15, hM * 2);
+            ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
+            ctx.fillRect(px, midY - hH, 1.15, hH * 2);
+          }
         }
       }
 
-      // Draw exact scrolling Beatgrid ticks (Red = Bar X.1 downbeat, White = Beats 2/3/4)
+      // Draw pixel-sharp scrolling Beatgrid ticks (Red = Bar X.1 downbeat, White = Beats 2/3/4)
       const bpm = Number(track.bpm) || 0;
       if (bpm >= 40) {
         const beatSec = 60.0 / bpm;
@@ -1455,23 +1686,23 @@
         for (let bi = firstBeatIdx; bi <= lastBeatIdx; bi++) {
           const bt = firstSec + bi * beatSec;
           if (bt < 0 || bt > durSec) continue;
-          const x = ((bt - tStart) / windowSec) * w;
+          const x = Math.round(((bt - tStart) / windowSec) * w) + 0.5;
           const isBar = bi % 4 === 0;
           const isPhrase = bi % 16 === 0;
-          ctx.fillStyle = isBar ? (isPhrase ? '#f97316' : '#f43f5e') : 'rgba(255, 255, 255, 0.28)';
-          ctx.fillRect(x, yTop, isBar ? 1.6 : 1, isBar ? laneH : 7);
+          ctx.fillStyle = isBar ? (isPhrase ? '#f97316' : '#f43f5e') : 'rgba(255, 255, 255, 0.32)';
+          ctx.fillRect(x, yTop, isBar ? 1.5 : 1, isBar ? laneH : 7);
           if (!isBar) ctx.fillRect(x, yTop + laneH - 7, 1, 7);
-          if (isBar && laneH >= 32) {
-            ctx.fillStyle = isPhrase ? '#fdba74' : 'rgba(244, 63, 94, 0.9)';
-            ctx.font = 'bold 8px -apple-system, sans-serif';
+          if (isBar && laneH >= 30) {
+            ctx.fillStyle = isPhrase ? '#fdba74' : 'rgba(244, 63, 94, 0.95)';
+            ctx.font = 'bold 8.5px -apple-system, sans-serif';
             ctx.fillText(`${Math.floor(bi / 4) + 1}`, x + 3, yTop + 9);
           }
         }
       }
 
       // Lane badge
-      ctx.fillStyle = 'rgba(6, 7, 9, 0.78)';
-      ctx.fillRect(4, yTop + laneH - 15, 42, 13);
+      ctx.fillStyle = 'rgba(6, 7, 9, 0.82)';
+      ctx.fillRect(4, yTop + laneH - 15, 44, 13);
       ctx.fillStyle = accentColor;
       ctx.font = 'bold 9px -apple-system, sans-serif';
       ctx.fillText(laneLabel, 8, yTop + laneH - 5);
@@ -1481,9 +1712,9 @@
       const strip = document.getElementById('mix-coach-strip');
       const canvas = document.getElementById('phase-scope-canvas');
       if (!strip || !canvas || !strip.classList.contains('visible')) return;
-      const ctx = canvas.getContext('2d');
-      const w = canvas.width;
-      const h = canvas.height;
+      const synced = syncCanvasDpr(canvas);
+      if (!synced) return;
+      const { ctx, w, h } = synced;
       ctx.clearRect(0, 0, w, h);
 
       const dA = this.decks.a;
@@ -1494,18 +1725,18 @@
       const durB = Number.isFinite(dB.audio.duration) && dB.audio.duration > 0 ? dB.audio.duration : (dB.track?.duration || 0);
 
       // Scale window speed inversely with playbackRate so visual beat spacing matches when synced!
-      const winA = 9.0 * (dA.rate || 1.0);
-      const winB = 9.0 * (dB.rate || 1.0);
+      const winA = 6.5 * (dA.rate || 1.0);
+      const winB = 6.5 * (dB.rate || 1.0);
       const halfH = Math.floor(h / 2) - 1;
 
-      this._drawScrollingTrackLane(ctx, dA.track, curA, durA, 0, halfH, winA, 'DECK A', '#38bdf8');
-      ctx.fillStyle = 'rgba(255,255,255,0.12)';
-      ctx.fillRect(0, halfH, w, 2);
-      this._drawScrollingTrackLane(ctx, dB.track, curB, durB, halfH + 2, h - halfH - 2, winB, 'DECK B', '#2dd4bf');
+      this._drawScrollingTrackLane(ctx, w, dA.track, curA, durA, 0, halfH, winA, 'DECK A', '#38bdf8');
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.fillRect(0, halfH, w, 1.5);
+      this._drawScrollingTrackLane(ctx, w, dB.track, curB, durB, halfH + 2, h - halfH - 2, winB, 'DECK B', '#2dd4bf');
 
-      // Center Pioneer fixed playhead line
+      // Center Pioneer fixed playhead line (pixel-crisp)
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(w / 2 - 1, 0, 2, h);
+      ctx.fillRect(Math.round(w / 2) - 0.5, 0, 1.5, h);
 
       // Live Beat Phase Lock Readout (throttled & smoothed so it never jitters or reflows)
       const lockEl = document.getElementById('phase-lock-pill');
@@ -1560,14 +1791,16 @@
       const modal = document.getElementById('modal-grid');
       const canvas = document.getElementById('grid-zoom-canvas');
       if (!modal || !canvas || !modal.classList.contains('visible')) return;
+      const synced = syncCanvasDpr(canvas);
+      if (!synced) return;
+      const { ctx, w, h } = synced;
       const d = this.decks.a;
-      const ctx = canvas.getContext('2d');
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.clearRect(0, 0, w, h);
       const cur = Number.isFinite(d.audio.currentTime) ? d.audio.currentTime : 0;
       const dur = Number.isFinite(d.audio.duration) && d.audio.duration > 0 ? d.audio.duration : (d.track?.duration || 0);
-      this._drawScrollingTrackLane(ctx, d.track, cur, dur, 0, canvas.height, 8.0, '4x ZOOM', '#f97316');
+      this._drawScrollingTrackLane(ctx, w, d.track, cur, dur, 0, h, 5.0, '4x ZOOM', '#f97316');
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(canvas.width / 2 - 1, 0, 2, canvas.height);
+      ctx.fillRect(Math.round(w / 2) - 0.5, 0, 1.5, h);
     }
 
     _startRaf() {

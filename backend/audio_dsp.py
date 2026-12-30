@@ -1328,8 +1328,8 @@ def analyze_full_track(
         low, mid, high, full, sr, bpm, first_beat_ms, duration_sec, phrases, genre_tag=genre_tag, title=title
     )
 
-    # 180-column 3-band UI waveform: [[low, mid, high], ...] in 0..100
-    ui_bins = 180
+    # 1200-column high-res 3-band UI waveform (matches Pioneer PWV6 overview resolution): [[low, mid, high], ...] in 0..100
+    ui_bins = 1200
     u_low = _downsample_peaks(low, ui_bins)
     u_mid = _downsample_peaks(mid, ui_bins)
     u_high = _downsample_peaks(high, ui_bins)

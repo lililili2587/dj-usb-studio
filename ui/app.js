@@ -1097,6 +1097,7 @@
       const tr = list.find((x) => x.id === tid);
       if (tr) {
         drawThreeBandWaveform(cv, tr.waveform_ui || [], {
+          trackId: tr.id,
           bpm: tr.bpm,
           first_beat_ms: tr.first_beat_ms,
           duration: tr.duration,
@@ -2082,7 +2083,7 @@
     if (bpmInput && bpm) bpmInput.value = bpm.toFixed(2);
 
     const cv = document.getElementById('grid-modal-canvas');
-    drawThreeBandWaveform(cv, tr.waveform_ui || [], { bpm, first_beat_ms: firstMs, duration: dur });
+    drawThreeBandWaveform(cv, tr.waveform_ui || [], { trackId: tr.id, bpm, first_beat_ms: firstMs, duration: dur });
 
     const ribbonEl = document.getElementById('grid-modal-phrases');
     if (ribbonEl) {
@@ -2257,6 +2258,29 @@
     } else if (e.code === 'KeyM') {
       document.getElementById('btn-automix-pair')?.click();
     }
+  });
+
+  // Keep Retina HiDPI waveforms razor-sharp on window resize / browser zoom
+  let _resizeWfTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(_resizeWfTimer);
+    _resizeWfTimer = setTimeout(() => {
+      if (mixer.decks.a.track) mixer._renderDeckFull('a');
+      if (mixer.decks.b.track) mixer._renderDeckFull('b');
+      document.querySelectorAll('.card-wf-canvas').forEach((cv) => {
+        const tr = state.tracks.find((x) => x.id === cv.getAttribute('data-wf-id'));
+        if (tr) {
+          drawThreeBandWaveform(cv, tr.waveform_ui || [], {
+            trackId: tr.id,
+            bpm: tr.bpm,
+            first_beat_ms: tr.first_beat_ms,
+            duration: tr.duration,
+            phrases: tr.phrases || [],
+            drops: tr.drop_profile?.drops || []
+          });
+        }
+      });
+    }, 120);
   });
 
   // Boot

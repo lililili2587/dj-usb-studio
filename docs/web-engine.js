@@ -215,7 +215,10 @@
     });
 
     const blobUrl = encodeWavBlobUrl(pcm, sr);
-    const waveform_ui = computeWaveformFromPcm(pcm, sr, 180);
+    const hd = computeHdWaveformFromPcm(pcm, sr, 120);
+    if (!global.__DJ_HD_WAVE_CACHE__) global.__DJ_HD_WAVE_CACHE__ = new Map();
+    if (hd) global.__DJ_HD_WAVE_CACHE__.set(id, hd);
+    const waveform_ui = computeWaveformFromPcm(pcm, sr, 1200);
 
     const cues = [
       { hot_cue: 1, type: 'cue', time_ms: 0, comment: 'Mix In' },
@@ -268,23 +271,75 @@
   // =========================================================================
   // 2. Client-Side Browser Audio DSP (Local Dropped MP3 / WAV / FLAC / M4A)
   // =========================================================================
-  function computeWaveformFromPcm(samples, sr, bins = 180) {
+  function computeHdWaveformFromPcm(samples, sr, fps = 120) {
+    const n = samples.length;
+    if (!n || sr <= 0) return null;
+    const duration = n / sr;
+    const nCols = Math.max(64, Math.ceil(duration * fps));
+    const spc = n / nCols;
+    const alphaLow = 1 - Math.exp(-2 * Math.PI * 240 / sr);
+    const alphaHigh = 1 - Math.exp(-2 * Math.PI * 2600 / sr);
+    let lpLow = 0;
+    let lpHigh = 0;
+    const rawL = new Float32Array(nCols);
+    const rawM = new Float32Array(nCols);
+    const rawH = new Float32Array(nCols);
+    const totals = new Float32Array(nCols);
+
+    for (let c = 0; c < nCols; c++) {
+      const s0 = Math.floor(c * spc);
+      const s1 = Math.min(n, Math.max(s0 + 1, Math.floor((c + 1) * spc)));
+      let pL = 0, pM = 0, pH = 0;
+      const stride = Math.max(1, Math.floor((s1 - s0) / 96));
+      for (let i = s0; i < s1; i += stride) {
+        const x = samples[i];
+        lpLow += alphaLow * (x - lpLow);
+        lpHigh += alphaHigh * (x - lpHigh);
+        const low = Math.abs(lpLow);
+        const high = Math.abs(x - lpHigh);
+        const mid = Math.abs(lpHigh - lpLow);
+        if (low > pL) pL = low;
+        if (mid > pM) pM = mid;
+        if (high > pH) pH = high;
+      }
+      rawL[c] = pL;
+      rawM[c] = pM;
+      rawH[c] = pH;
+      totals[c] = pL + pM + pH;
+    }
+
+    const sorted = Float32Array.from(totals).sort();
+    const p98 = sorted[Math.min(nCols - 1, Math.floor(nCols * 0.98))] || 1e-4;
+    const normL = Math.max(1e-4, p98 * 0.52);
+    const normM = Math.max(1e-4, p98 * 0.44);
+    const normH = Math.max(1e-4, p98 * 0.34);
+
+    const data = new Uint8Array(nCols * 3);
+    for (let c = 0; c < nCols; c++) {
+      const o = c * 3;
+      data[o] = Math.min(255, Math.round(Math.min(1, rawL[c] / normL) * 255));
+      data[o + 1] = Math.min(255, Math.round(Math.min(1, rawM[c] / normM) * 255));
+      data[o + 2] = Math.min(255, Math.round(Math.min(1, rawH[c] / normH) * 255));
+    }
+    return { fps, duration, nCols, data };
+  }
+
+  function computeWaveformFromPcm(samples, sr, bins = 1200) {
     const out = [];
     const step = Math.max(1, Math.floor(samples.length / bins));
-    // Lightweight 1-pole lowpass / highpass split for authentic 3-band visualization
-    const alphaLow = 1 - Math.exp(-2 * Math.PI * 250 / sr);
-    const alphaHigh = 1 - Math.exp(-2 * Math.PI * 2400 / sr);
+    // Peak-preserving 1-pole lowpass / highpass split for razor-sharp Pioneer 3-band visualization
+    const alphaLow = 1 - Math.exp(-2 * Math.PI * 240 / sr);
+    const alphaHigh = 1 - Math.exp(-2 * Math.PI * 2600 / sr);
     let lpLow = 0;
     let lpHigh = 0;
     const raw = [];
-    let maxTotal = 1e-6;
+    const totals = new Float32Array(bins);
 
     for (let b = 0; b < bins; b++) {
       const a = b * step;
       const z = Math.min(samples.length, a + step);
-      let sL = 0, sM = 0, sH = 0;
-      const stride = Math.max(1, Math.floor((z - a) / 512));
-      let cnt = 0;
+      let pL = 0, pM = 0, pH = 0;
+      const stride = Math.max(1, Math.floor((z - a) / 160));
       for (let i = a; i < z; i += stride) {
         const x = samples[i];
         lpLow += alphaLow * (x - lpLow);
@@ -292,20 +347,25 @@
         const low = Math.abs(lpLow);
         const high = Math.abs(x - lpHigh);
         const mid = Math.abs(lpHigh - lpLow);
-        sL += low; sM += mid; sH += high; cnt++;
+        if (low > pL) pL = low;
+        if (mid > pM) pM = mid;
+        if (high > pH) pH = high;
       }
-      const l = cnt ? sL / cnt : 0;
-      const m = cnt ? sM / cnt : 0;
-      const h = cnt ? sH / cnt : 0;
-      raw.push([l, m, h]);
-      maxTotal = Math.max(maxTotal, l + m + h);
+      raw.push([pL, pM, pH]);
+      totals[b] = pL + pM + pH;
     }
+
+    const sorted = Float32Array.from(totals).sort();
+    const p98 = sorted[Math.min(bins - 1, Math.floor(bins * 0.98))] || 1e-4;
+    const normL = Math.max(1e-4, p98 * 0.52);
+    const normM = Math.max(1e-4, p98 * 0.44);
+    const normH = Math.max(1e-4, p98 * 0.34);
 
     for (const [l, m, h] of raw) {
       out.push([
-        Math.min(100, Math.round((l / maxTotal) * 160)),
-        Math.min(100, Math.round((m / maxTotal) * 160)),
-        Math.min(100, Math.round((h / maxTotal) * 160))
+        Math.min(100, Math.round(Math.min(1, l / normL) * 100)),
+        Math.min(100, Math.round(Math.min(1, m / normM) * 100)),
+        Math.min(100, Math.round(Math.min(1, h / normH) * 100))
       ]);
     }
     return out;
@@ -379,7 +439,8 @@
     const duration = Number(audioBuf.duration.toFixed(2));
     const ch0 = audioBuf.getChannelData(0);
     const bpm = estimateBpmQuick(ch0, sr);
-    const waveform_ui = computeWaveformFromPcm(ch0, sr, 180);
+    const waveform_ui = computeWaveformFromPcm(ch0, sr, 1200);
+    const hdWave = computeHdWaveformFromPcm(ch0, sr, 120);
 
     // Derive bar-snapped phrases & Drop detection directly from waveform energy
     const barSec = (60 / bpm) * 4;
@@ -426,6 +487,8 @@
     const camPool = ['8A', '9A', '7A', '10A', '6A', '11A'];
     const cam = camPool[Math.abs(stem.length * 7 + Math.round(bpm)) % camPool.length];
     const tid = `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    if (!global.__DJ_HD_WAVE_CACHE__) global.__DJ_HD_WAVE_CACHE__ = new Map();
+    if (hdWave) global.__DJ_HD_WAVE_CACHE__.set(tid, hdWave);
 
     return {
       blobUrl,
