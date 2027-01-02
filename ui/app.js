@@ -1458,6 +1458,204 @@
     });
   }
 
+  // ==========================================
+  // Independent In-Place Track Card Preview Player (100% Isolated from Deck A / B)
+  // ==========================================
+  const cardPreview = {
+    audio: new Audio(),
+    trackId: null,
+    duration: 0,
+    pendingSeekSec: null,
+    rafId: null,
+    lastTimeStr: ''
+  };
+  cardPreview.audio.preload = 'auto';
+
+  function resolveCardPreviewUrl(trackId) {
+    if (typeof window.__DJ_RESOLVE_AUDIO_URL__ === 'function') {
+      return window.__DJ_RESOLVE_AUDIO_URL__(trackId, 'full');
+    }
+    return `/api/audio/${encodeURIComponent(trackId)}`;
+  }
+
+  function updateCardPreviewProgressOnly() {
+    const tid = cardPreview.trackId;
+    if (!tid) return;
+    const esc = CSS.escape(tid);
+    const dur = (Number.isFinite(cardPreview.audio.duration) && cardPreview.audio.duration > 0)
+      ? cardPreview.audio.duration
+      : (cardPreview.duration || 1);
+    const cur = Math.max(0, Math.min(dur, cardPreview.audio.currentTime || 0));
+    const pct = Math.max(0, Math.min(100, (cur / Math.max(0.01, dur)) * 100));
+
+    const head = document.querySelector(`[data-card-playhead="${esc}"]`);
+    const prog = document.querySelector(`[data-card-progress="${esc}"]`);
+    const timeEl = document.querySelector(`[data-card-time="${esc}"]`);
+    if (head) {
+      head.style.left = `${pct.toFixed(2)}%`;
+      head.classList.add('active');
+    }
+    if (prog) {
+      prog.style.width = `${pct.toFixed(2)}%`;
+      prog.classList.add('active');
+    }
+    if (timeEl) {
+      const txt = `${formatTime(cur)} / ${formatTime(dur)}`;
+      if (timeEl.textContent !== txt) timeEl.textContent = txt;
+      timeEl.classList.add('active');
+    }
+  }
+
+  function syncCardPreviewDom() {
+    const tid = cardPreview.trackId;
+    const isPlaying = Boolean(tid && !cardPreview.audio.paused && !cardPreview.audio.ended);
+
+    document.querySelectorAll('.track-card').forEach((card) => {
+      const cid = card.getAttribute('data-track-id');
+      const active = Boolean(tid && cid === tid);
+      card.classList.toggle('is-previewing', active);
+      card.classList.toggle('is-preview-playing', active && isPlaying);
+    });
+
+    document.querySelectorAll('[data-card-play]').forEach((btn) => {
+      const bid = btn.getAttribute('data-card-play');
+      const playingThis = Boolean(tid && bid === tid && isPlaying);
+      btn.classList.toggle('playing', playingThis);
+      const want = playingThis ? '⏸' : '▶';
+      if (btn.textContent !== want) btn.textContent = want;
+    });
+
+    document.querySelectorAll('[data-card-playhead]').forEach((el) => {
+      const active = Boolean(tid && el.getAttribute('data-card-playhead') === tid);
+      if (!active) {
+        el.classList.remove('active');
+        el.style.left = '0%';
+      }
+    });
+    document.querySelectorAll('[data-card-progress]').forEach((el) => {
+      const active = Boolean(tid && el.getAttribute('data-card-progress') === tid);
+      if (!active) {
+        el.classList.remove('active');
+        el.style.width = '0%';
+      }
+    });
+    document.querySelectorAll('[data-card-time]').forEach((el) => {
+      const active = Boolean(tid && el.getAttribute('data-card-time') === tid);
+      if (!active) {
+        el.classList.remove('active');
+        if (el.textContent) el.textContent = '';
+      }
+    });
+
+    if (tid) updateCardPreviewProgressOnly();
+  }
+
+  function startCardPreviewRaf() {
+    if (cardPreview.rafId) return;
+    const tick = () => {
+      if (!cardPreview.trackId || cardPreview.audio.paused || cardPreview.audio.ended) {
+        cardPreview.rafId = null;
+        return;
+      }
+      updateCardPreviewProgressOnly();
+      cardPreview.rafId = requestAnimationFrame(tick);
+    };
+    cardPreview.rafId = requestAnimationFrame(tick);
+  }
+
+  function stopCardPreviewRaf() {
+    if (cardPreview.rafId) {
+      cancelAnimationFrame(cardPreview.rafId);
+      cardPreview.rafId = null;
+    }
+  }
+
+  function toggleCardPreview(track, seekSec = null) {
+    if (!track || !track.file_path) return;
+    const isSame = cardPreview.trackId === track.id && Boolean(cardPreview.audio.src);
+    const estDur = Number(track.duration) || 0;
+
+    if (seekSec !== null) {
+      const clamped = Math.max(0, estDur > 1 ? Math.min(estDur - 0.5, seekSec) : seekSec);
+      if (isSame) {
+        cardPreview.pendingSeekSec = null;
+        try {
+          if (cardPreview.audio.readyState >= 1) {
+            cardPreview.audio.currentTime = clamped;
+          } else {
+            cardPreview.pendingSeekSec = clamped;
+          }
+        } catch {}
+        cardPreview.audio.play().catch(() => {});
+        syncCardPreviewDom();
+        startCardPreviewRaf();
+      } else {
+        stopCardPreviewRaf();
+        cardPreview.audio.pause();
+        cardPreview.trackId = track.id;
+        cardPreview.duration = estDur;
+        cardPreview.pendingSeekSec = clamped;
+        cardPreview.audio.src = resolveCardPreviewUrl(track.id);
+        cardPreview.audio.load();
+        cardPreview.audio.play().catch(() => {});
+        syncCardPreviewDom();
+      }
+      return;
+    }
+
+    // Play / Pause button toggle
+    if (isSame) {
+      if (!cardPreview.audio.paused) {
+        cardPreview.audio.pause();
+      } else {
+        if (cardPreview.audio.ended) {
+          try { cardPreview.audio.currentTime = 0; } catch {}
+        }
+        cardPreview.audio.play().catch(() => {});
+      }
+      syncCardPreviewDom();
+      return;
+    }
+
+    // Start playing a new card from the beginning (never touches Deck A / Deck B!)
+    stopCardPreviewRaf();
+    cardPreview.audio.pause();
+    cardPreview.trackId = track.id;
+    cardPreview.duration = estDur;
+    cardPreview.pendingSeekSec = null;
+    cardPreview.audio.src = resolveCardPreviewUrl(track.id);
+    cardPreview.audio.load();
+    cardPreview.audio.play().catch(() => {});
+    syncCardPreviewDom();
+  }
+
+  cardPreview.audio.addEventListener('loadedmetadata', () => {
+    if (Number.isFinite(cardPreview.audio.duration) && cardPreview.audio.duration > 0) {
+      cardPreview.duration = cardPreview.audio.duration;
+    }
+    if (cardPreview.pendingSeekSec !== null) {
+      const target = Math.max(0, Math.min(Math.max(0, cardPreview.duration - 0.5), cardPreview.pendingSeekSec));
+      cardPreview.pendingSeekSec = null;
+      try { cardPreview.audio.currentTime = target; } catch {}
+    }
+    updateCardPreviewProgressOnly();
+  });
+  cardPreview.audio.addEventListener('play', () => {
+    syncCardPreviewDom();
+    startCardPreviewRaf();
+  });
+  cardPreview.audio.addEventListener('pause', () => {
+    stopCardPreviewRaf();
+    syncCardPreviewDom();
+  });
+  cardPreview.audio.addEventListener('seeked', () => {
+    updateCardPreviewProgressOnly();
+  });
+  cardPreview.audio.addEventListener('ended', () => {
+    stopCardPreviewRaf();
+    syncCardPreviewDom();
+  });
+
   function renderTrackGrid() {
     const grid = document.getElementById('track-grid');
     if (!grid) return;
@@ -1494,10 +1692,14 @@
     grid.innerHTML = list
       .map((t, idx) => {
         const hasFile = Boolean(t.file_path);
+        const isPreviewTrack = Boolean(cardPreview.trackId && cardPreview.trackId === t.id);
+        const isPreviewPlaying = Boolean(isPreviewTrack && !cardPreview.audio.paused && !cardPreview.audio.ended);
         const cls = ['track-card'];
         if (!hasFile) cls.push('unmatched');
         if (deckIds.a === t.id) cls.push('on-deck-a');
         if (deckIds.b === t.id) cls.push('on-deck-b');
+        if (isPreviewTrack) cls.push('is-previewing');
+        if (isPreviewPlaying) cls.push('is-preview-playing');
 
         const extLabel = (t.file_name || '').split('.').pop().toUpperCase();
         const fmtPill = !hasFile
@@ -1570,14 +1772,20 @@
             </div>
 
             ${hasFile ? `
-              <div class="card-wf-box" data-preview-wf="${escapeHtml(t.id)}" title="点击波形任意位置直接载入 Deck A 试听">
-                <canvas class="card-wf-canvas" data-wf-id="${escapeHtml(t.id)}" width="360" height="30"></canvas>
-                ${Array.isArray(t.phrases) && t.phrases.length > 0 ? `<div class="card-phrase-strip">${renderPhraseRibbonHtml(t.phrases, t.duration)}</div>` : ''}
+              <div class="card-wf-box" data-preview-wf="${escapeHtml(t.id)}">
+                <div class="card-wf-stage" data-card-wf-stage="${escapeHtml(t.id)}" title="点击波形任意位置原位试听并显示实时进度（不影响上方 Deck A / B）">
+                  <canvas class="card-wf-canvas" data-wf-id="${escapeHtml(t.id)}" width="360" height="32"></canvas>
+                  <div class="card-wf-progress" data-card-progress="${escapeHtml(t.id)}"></div>
+                  <div class="card-wf-playhead" data-card-playhead="${escapeHtml(t.id)}"></div>
+                  <span class="card-wf-time" data-card-time="${escapeHtml(t.id)}"></span>
+                </div>
+                ${Array.isArray(t.phrases) && t.phrases.length > 0 ? `<div class="card-phrase-strip" data-card-phrases="${escapeHtml(t.id)}">${renderPhraseRibbonHtml(t.phrases, t.duration)}</div>` : ''}
               </div>
             ` : ''}
 
             <div class="track-actions">
               <div class="act-group-left">
+                ${hasFile ? `<button class="act-btn card-play-btn ${isPreviewPlaying ? 'playing' : ''}" data-card-play="${escapeHtml(t.id)}" type="button" title="原位播放 / 暂停（独立试听通道，完全不影响上方 Deck A / B）">${isPreviewPlaying ? '⏸' : '▶'}</button>` : ''}
                 ${hasFile ? `<button class="act-btn a" data-load-a="${escapeHtml(t.id)}" type="button" title="载入 Deck A">A</button>` : ''}
                 ${hasFile ? `<button class="act-btn b" data-load-b="${escapeHtml(t.id)}" type="button" title="载入 Deck B">B</button>` : ''}
                 ${prevTrack ? `<button class="act-btn mix" data-mix-prev="${escapeHtml(prevTrack.id)}" data-mix-cur="${escapeHtml(t.id)}" type="button" title="${escapeHtml(mixTooltip)}">${mixCompatDot}${isTempoShiftPair ? '⚡ 变速衔接' : '▶ 听衔接'}</button>` : ''}
@@ -1615,19 +1823,48 @@
       }
     });
 
-    // Click anywhere on card waveform to instant-audition on Deck A at that exact timestamp!
-    grid.querySelectorAll('[data-preview-wf]').forEach((box) => {
-      box.style.cursor = 'pointer';
-      box.addEventListener('click', (e) => {
-        const tid = box.getAttribute('data-preview-wf');
+    // Independent in-place card Play / Pause button (zero impact on Deck A / B!)
+    grid.querySelectorAll('[data-card-play]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const tid = btn.getAttribute('data-card-play');
         const tr = state.tracks.find((x) => x.id === tid);
-        if (!tr || !tr.file_path) return;
-        const rect = box.getBoundingClientRect();
-        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-        const seekSec = ratio * (Number(tr.duration) || 0);
-        mixer.loadTrack('a', tr, { autoPlay: true, seekSec });
+        if (tr) toggleCardPreview(tr, null);
       });
     });
+
+    // Click anywhere on card waveform stage to seek & play IN-PLACE without touching Deck A / B!
+    grid.querySelectorAll('[data-card-wf-stage]').forEach((stage) => {
+      stage.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const tid = stage.getAttribute('data-card-wf-stage');
+        const tr = state.tracks.find((x) => x.id === tid);
+        if (!tr || !tr.file_path) return;
+        const rect = stage.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        const dur = (cardPreview.trackId === tid && Number.isFinite(cardPreview.audio.duration) && cardPreview.audio.duration > 0)
+          ? cardPreview.audio.duration
+          : (Number(tr.duration) || 0);
+        toggleCardPreview(tr, ratio * dur);
+      });
+    });
+
+    // Click any phrase pill on a track card to jump & play that phrase IN-PLACE!
+    grid.querySelectorAll('[data-card-phrases]').forEach((strip) => {
+      const tid = strip.getAttribute('data-card-phrases');
+      strip.querySelectorAll('.phrase-seg').forEach((seg) => {
+        seg.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const tr = state.tracks.find((x) => x.id === tid);
+          if (!tr || !tr.file_path) return;
+          const ms = Number(seg.getAttribute('data-phrase-ms') || 0);
+          toggleCardPreview(tr, Math.max(0, ms / 1000));
+        });
+      });
+    });
+
+    // Restore live playhead & progress bar immediately if a card is currently previewing
+    syncCardPreviewDom();
 
     // Click style pill to cycle EDM style (immediately updates auto-mix strategy)
     grid.querySelectorAll('[data-cycle-style]').forEach((pill) => {
