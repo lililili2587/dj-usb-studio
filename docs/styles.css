@@ -3111,6 +3111,120 @@ input, textarea, select {
   flex-wrap: wrap;
 }
 
+.ai-provider-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ai-prov-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 29px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 0.5px solid var(--border);
+  background: var(--fill-2);
+  color: var(--label-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+}
+
+.ai-prov-tab:hover {
+  color: var(--label);
+  background: var(--fill);
+}
+
+.ai-prov-tab.active {
+  background: rgba(10, 132, 255, 0.22);
+  border-color: rgba(60, 211, 254, 0.62);
+  color: #ffffff;
+}
+
+.ai-prov-tab .prov-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(235, 235, 245, 0.24);
+}
+
+.ai-prov-tab.ready .prov-dot {
+  background: var(--emerald);
+  box-shadow: 0 0 6px rgba(48, 209, 88, 0.75);
+}
+
+.ai-config-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  border: 0.5px solid var(--border);
+}
+
+.ai-config-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ai-cfg-pane {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ai-cfg-pane.vertical {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.ai-cfg-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ai-api-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ai-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 210px;
+  min-width: 190px;
+  font-size: 11.5px;
+  color: var(--label-2);
+}
+
+.ai-field span {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ai-field .text-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
 .ai-status-pill {
   font-size: 11.5px;
   font-weight: 600;

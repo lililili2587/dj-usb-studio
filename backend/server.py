@@ -37,7 +37,13 @@ from .audio_dsp import (
     scan_music_folder,
     shift_camelot_key,
 )
-from .ai_director import coach_pair_with_ai, curate_setlist_with_ai, get_ai_director_status
+from .ai_director import (
+    coach_pair_with_ai,
+    curate_setlist_with_ai,
+    get_ai_director_status,
+    merge_ai_config,
+    test_ai_connection,
+)
 from .dj_mix_engine import MIX_TECHNIQUES, build_mix_plan, get_techniques_by_style
 from .metadata_enricher import enrich_track_metadata, needs_enrichment
 from .setlist_doctor import diagnose_setlist, parse_m3u_playlist, parse_rekordbox_xml
@@ -235,7 +241,7 @@ def api_state(playlist_id: str = "default") -> Dict[str, Any]:
         "mix_techniques": list(MIX_TECHNIQUES.values()),
         "techniques_by_style": get_techniques_by_style(),
         "stem_engine": get_stem_engine_status(),
-        "ai_director": get_ai_director_status(),
+        "ai_director": get_ai_director_status(get_setting("ai_director_config", {})),
     }
 
 
@@ -1434,23 +1440,50 @@ def api_start_stem_separation(payload: Dict[str, Any] = Body(default={})) -> Dic
 
 
 # ==========================================
-# Plan C: Local Ollama AI Music Director & Pair Coach API
+# Plan C+: Multi-Provider AI Music Director & Pair Coach API
 # ==========================================
 @app.get("/api/ai/status")
 def api_ai_status() -> Dict[str, Any]:
-    return {"ok": True, **get_ai_director_status()}
+    saved = get_setting("ai_director_config", {})
+    return {"ok": True, **get_ai_director_status(saved)}
+
+
+@app.post("/api/ai/config")
+def api_ai_save_config(payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
+    """Save multi-provider AI Director settings (Ollama, Codex CLI, Antigravity CLI, Gemini/Claude CLI, OpenAI/Gemini API)."""
+    prev = get_setting("ai_director_config", {})
+    merged = merge_ai_config(prev, payload or {})
+    set_setting("ai_director_config", merged)
+    return {"ok": True, **get_ai_director_status(merged)}
+
+
+@app.post("/api/ai/test")
+def api_ai_test_connection(payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
+    """Test live connectivity for the selected AI provider & credentials."""
+    prev = get_setting("ai_director_config", {})
+    body = payload or {}
+    merged = merge_ai_config(prev, body)
+    provider = str(body.get("provider") or merged.get("provider") or "ollama").strip()
+    model = str(body.get("model") or "").strip()
+    try:
+        return test_ai_connection(saved_config=merged, provider_override=provider, model_override=model)
+    except Exception as exc:
+        raise HTTPException(502, str(exc))
 
 
 @app.post("/api/ai/curate")
 def api_ai_curate_setlist(payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
-    """Use local Ollama LLM to craft a narrative DJ set order, chapters & transition notes."""
-    playlist_id = str((payload or {}).get("playlist_id") or "default").strip()
-    brief = str((payload or {}).get("brief") or "").strip()
-    model = str((payload or {}).get("model") or "").strip()
-    tb_raw = (payload or {}).get("target_bpm")
+    """Use active AI Music Director provider to craft a narrative DJ set order, chapters & transition notes."""
+    body = payload or {}
+    playlist_id = str(body.get("playlist_id") or "default").strip()
+    brief = str(body.get("brief") or "").strip()
+    provider = str(body.get("provider") or "").strip()
+    model = str(body.get("model") or "").strip()
+    tb_raw = body.get("target_bpm")
     target_bpm = float(tb_raw) if (tb_raw is not None and str(tb_raw).strip() != "" and float(tb_raw) >= 50.0) else None
-    tolerance_pct = float((payload or {}).get("tolerance_pct") or 8.0)
+    tolerance_pct = float(body.get("tolerance_pct") or 8.0)
 
+    saved = get_setting("ai_director_config", {})
     tracks = [_enrich_track_for_ui(t) for t in list_tracks(playlist_id)]
     try:
         return curate_setlist_with_ai(
@@ -1459,6 +1492,8 @@ def api_ai_curate_setlist(payload: Dict[str, Any] = Body(default={})) -> Dict[st
             target_bpm=target_bpm,
             tolerance_pct=tolerance_pct,
             model=model,
+            provider=provider,
+            saved_config=saved,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc))
@@ -1468,9 +1503,10 @@ def api_ai_curate_setlist(payload: Dict[str, Any] = Body(default={})) -> Dict[st
 
 @app.post("/api/ai/coach-pair")
 def api_ai_coach_pair(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
-    """Use local Ollama LLM to give bespoke DJ transition guidance for Deck A -> Deck B."""
+    """Use active AI provider to give bespoke DJ transition guidance for Deck A -> Deck B."""
     id_a = str(payload.get("track_a_id") or "").strip()
     id_b = str(payload.get("track_b_id") or "").strip()
+    provider = str(payload.get("provider") or "").strip()
     model = str(payload.get("model") or "").strip()
     style = str(payload.get("style") or "auto").strip()
     technique = str(payload.get("technique") or "auto").strip()
@@ -1484,8 +1520,16 @@ def api_ai_coach_pair(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     tr_a = _enrich_track_for_ui(tr_a)
     tr_b = _enrich_track_for_ui(tr_b)
     mix_plan = build_mix_plan(tr_a, tr_b, style_override=style, technique_override=technique, target_bpm=target_bpm)
+    saved = get_setting("ai_director_config", {})
     try:
-        return coach_pair_with_ai(tr_a, tr_b, mix_plan, model=model)
+        return coach_pair_with_ai(
+            tr_a,
+            tr_b,
+            mix_plan,
+            model=model,
+            provider=provider,
+            saved_config=saved,
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     except Exception as exc:

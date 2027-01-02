@@ -1594,6 +1594,208 @@
   }
 
   const origFetch = global.fetch.bind(global);
+
+  // ==========================================
+  // Web Edition Multi-Provider AI Music Director (Direct Browser OpenAI-Compat & Gemini API)
+  // ==========================================
+  const WEB_AI_STORAGE_KEY = 'djusb_web_ai_cfg_v1';
+  const webAiCfg = (() => {
+    const def = {
+      provider: 'openai_api',
+      openai_base_url: 'https://api.openai.com/v1',
+      openai_api_key: '',
+      openai_model: 'gpt-4o-mini',
+      gemini_api_key: '',
+      gemini_model: 'gemini-2.5-flash'
+    };
+    try {
+      const saved = JSON.parse(global.localStorage?.getItem(WEB_AI_STORAGE_KEY) || '{}');
+      return Object.assign(def, saved || {});
+    } catch {
+      return def;
+    }
+  })();
+
+  function maskSecretWeb(s) {
+    const str = String(s || '').trim();
+    if (!str) return '';
+    return str.length <= 8 ? '••••' : `${str.slice(0, 4)}••••${str.slice(-4)}`;
+  }
+
+  function saveWebAiConfig(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.provider) webAiCfg.provider = String(payload.provider);
+    if (payload.openai_base_url) webAiCfg.openai_base_url = String(payload.openai_base_url).trim();
+    if (payload.openai_model) webAiCfg.openai_model = String(payload.openai_model).trim();
+    if (payload.openai_api_key) webAiCfg.openai_api_key = String(payload.openai_api_key).trim();
+    if (payload.gemini_model) webAiCfg.gemini_model = String(payload.gemini_model).trim();
+    if (payload.gemini_api_key) webAiCfg.gemini_api_key = String(payload.gemini_api_key).trim();
+    try { global.localStorage?.setItem(WEB_AI_STORAGE_KEY, JSON.stringify(webAiCfg)); } catch {}
+  }
+
+  function getWebAiStatus() {
+    const oaiReady = Boolean(webAiCfg.openai_base_url && webAiCfg.openai_api_key);
+    const gemReady = Boolean(webAiCfg.gemini_api_key);
+    const deskOnly = '本机 CLI/Ollama 仅在桌面版可用；网页版可切换右侧「OpenAI / DeepSeek API」或「Gemini 官方 API」直连使用';
+    const providers = {
+      ollama: { id: 'ollama', name: '本地 Ollama（桌面版）', available: false, models: [], default_model: '', detail: deskOnly },
+      codex: { id: 'codex', name: '本地 Codex CLI（桌面版）', available: false, default_model: '', detail: deskOnly },
+      antigravity: { id: 'antigravity', name: '本地 Antigravity CLI（桌面版）', available: false, default_model: '', detail: deskOnly },
+      gemini_cli: { id: 'gemini_cli', name: '本地 Gemini/Claude CLI（桌面版）', available: false, default_model: '', detail: deskOnly },
+      openai_api: {
+        id: 'openai_api',
+        name: 'OpenAI / DeepSeek / 兼容 API',
+        available: oaiReady,
+        default_model: webAiCfg.openai_model,
+        detail: oaiReady ? `${webAiCfg.openai_base_url} · ${webAiCfg.openai_model}` : '填入 Base URL 与 API Key 即可直接在浏览器中使用（Key 仅存本地）'
+      },
+      gemini_api: {
+        id: 'gemini_api',
+        name: 'Google Gemini 官方 API',
+        available: gemReady,
+        default_model: webAiCfg.gemini_model,
+        detail: gemReady ? `Gemini API · ${webAiCfg.gemini_model}` : '填入 Google AI Studio Key (AIza...) 即可直接在浏览器中使用'
+      }
+    };
+    const activeProv = providers[webAiCfg.provider] ? webAiCfg.provider : 'openai_api';
+    const pInfo = providers[activeProv];
+    return {
+      available: oaiReady || gemReady,
+      active_available: pInfo.available,
+      active_provider: activeProv,
+      active_provider_name: pInfo.name,
+      active_detail: pInfo.detail,
+      base_url: '',
+      models: [],
+      default_model: pInfo.default_model || '',
+      reason: pInfo.available ? '' : pInfo.detail,
+      providers,
+      config: {
+        provider: activeProv,
+        openai_base_url: webAiCfg.openai_base_url,
+        openai_model: webAiCfg.openai_model,
+        gemini_model: webAiCfg.gemini_model,
+        has_openai_key: oaiReady,
+        openai_key_masked: maskSecretWeb(webAiCfg.openai_api_key),
+        has_gemini_key: gemReady,
+        gemini_key_masked: maskSecretWeb(webAiCfg.gemini_api_key)
+      }
+    };
+  }
+
+  function extractJsonWeb(rawText) {
+    let s = String(rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    const fence = s.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    if (fence) s = fence[1].trim();
+    const first = s.indexOf('{');
+    const last = s.lastIndexOf('}');
+    if (first >= 0 && last > first) s = s.slice(first, last + 1);
+    return JSON.parse(s.replace(/,\s*([}\]])/g, '$1'));
+  }
+
+  async function callWebAiProvider(sysPrompt, userPrompt, provOverride, modelOverride) {
+    const prov = provOverride || webAiCfg.provider || 'openai_api';
+    const t0 = Date.now();
+    if (prov === 'openai_api') {
+      if (!webAiCfg.openai_api_key) throw new Error('请先填写 OpenAI / DeepSeek 兼容 API Key 并保存');
+      const base = webAiCfg.openai_base_url.replace(/\/+$/, '');
+      const ep = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+      const model = modelOverride || webAiCfg.openai_model || 'gpt-4o-mini';
+      const resp = await origFetch(ep, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${webAiCfg.openai_api_key}` },
+        body: JSON.stringify({
+          model,
+          temperature: 0.35,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: sysPrompt },
+            { role: 'user', content: userPrompt }
+          ]
+        })
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(json?.error?.message || `HTTP ${resp.status}`);
+      const content = json?.choices?.[0]?.message?.content || '';
+      return { provider: 'openai_api', model: `API · ${model}`, elapsed_sec: Number(((Date.now() - t0) / 1000).toFixed(2)), data: extractJsonWeb(content) };
+    }
+    if (prov === 'gemini_api') {
+      if (!webAiCfg.gemini_api_key) throw new Error('请先填写 Google Gemini API Key (AIza...) 并保存');
+      const model = modelOverride || webAiCfg.gemini_model || 'gemini-2.5-flash';
+      const ep = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(webAiCfg.gemini_api_key)}`;
+      const resp = await origFetch(ep, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: sysPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: { temperature: 0.35, responseMimeType: 'application/json' }
+        })
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(json?.error?.message || `HTTP ${resp.status}`);
+      const content = (json?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+      return { provider: 'gemini_api', model: `Gemini · ${model}`, elapsed_sec: Number(((Date.now() - t0) / 1000).toFixed(2)), data: extractJsonWeb(content) };
+    }
+    throw new Error('Ollama / Codex / Antigravity 本地 CLI 仅在桌面版运行；网页版请切换到「OpenAI / DeepSeek API」或「Gemini 官方 API」。');
+  }
+
+  async function curateWebSetlistWithAi(tracks, body) {
+    const playable = tracks.filter((t) => Boolean(t.file_path)).slice(0, 50);
+    if (playable.length < 2) throw new Error('至少需要 2 首曲目才能 AI 编排');
+    const techIds = Object.keys(MIX_TECHNIQUES);
+    const table = playable.map((t, i) => `#${i + 1} | ${t.artist} - ${t.title} | ${Number(t.bpm || 0).toFixed(1)}BPM | ${t.camelot || '--'} | ${t.edm_style || 'house'} | E${t.energy || 3} | ${t.mix_profile?.timbre?.mood_tag || ''}`).join('\n');
+    const sys = `你是顶级俱乐部音乐总监。根据编号 #1..#${playable.length} 曲目返回严格 JSON：{"set_title":"...","narrative_summary":"...","order":[1,2],"chapters":[{"name":"...","start":1,"end":2,"vibe":"..."}],"transitions":[{"step":1,"tech":"技法id","note":"简短建议","stem":"none"}]}。order 必须含 1..${playable.length} 全部编号。`;
+    const usr = `【要求】${body.brief || '自然暖场到高潮'}\n【可选 tech】${techIds.join(', ')}\n【曲目】\n${table}`;
+    const res = await callWebAiProvider(sys, usr, body.provider, body.model);
+    const raw = res.data || {};
+    const seen = new Set();
+    const orderIdx = [];
+    for (const v of (Array.isArray(raw.order) ? raw.order : [])) {
+      const n = Number(String(v).replace(/^#/, ''));
+      if (n >= 1 && n <= playable.length && !seen.has(n)) { seen.add(n); orderIdx.push(n); }
+    }
+    for (let i = 1; i <= playable.length; i++) if (!seen.has(i)) orderIdx.push(i);
+    const ordered = orderIdx.map((i) => playable[i - 1]);
+    const trans = [];
+    for (let i = 0; i < ordered.length - 1; i++) {
+      const a = ordered[i], b = ordered[i + 1];
+      const hit = (Array.isArray(raw.transitions) ? raw.transitions.find((x) => Number(x.step) === i + 1) || raw.transitions[i] : null) || {};
+      const techId = MIX_TECHNIQUES[hit.tech] ? hit.tech : 'auto';
+      trans.push({
+        index: i + 1, from_id: a.id, to_id: b.id,
+        from_label: `${a.artist} - ${a.title}`, to_label: `${b.artist} - ${b.title}`,
+        technique_id: techId, technique_name: MIX_TECHNIQUES[techId]?.short_zh || '智能推荐技法',
+        commentary_zh: hit.note || '顺滑四小节对齐切入，注意低音互换。', stem_tip: 'none'
+      });
+    }
+    return {
+      ok: true, provider: res.provider, model: res.model, elapsed_sec: res.elapsed_sec,
+      set_title: raw.set_title || 'AI 定制排歌方案', narrative_summary: raw.narrative_summary || '',
+      ordered_track_ids: ordered.map((t) => t.id),
+      ordered_preview: ordered.map((t, idx) => ({ position: idx + 1, id: t.id, title: t.title, artist: t.artist, bpm: t.bpm, camelot: t.camelot })),
+      chapters: (Array.isArray(raw.chapters) ? raw.chapters : []).map((c) => ({ name: c.name, start_index: c.start || 1, end_index: c.end || ordered.length, vibe: c.vibe || '' })),
+      transitions: trans
+    };
+  }
+
+  async function coachWebPairWithAi(trA, trB, plan, body) {
+    const sys = '你是 Pioneer XDJ-RX3 顶级 DJ 教练。严格返回 JSON：{"headline_zh":"...","why_it_works_zh":"...","pro_move_zh":"...","suggested_technique_id":"...","use_vocal_mute":"none"}';
+    const usr = `A: ${trA.artist}-${trA.title} (${trA.bpm}BPM/${trA.camelot}/${trA.edm_style})\nB: ${trB.artist}-${trB.title} (${trB.bpm}BPM/${trB.camelot}/${trB.edm_style})\n当前技法: ${plan.active_technique}，可选: ${Object.keys(MIX_TECHNIQUES).join(', ')}`;
+    const res = await callWebAiProvider(sys, usr, body.provider, body.model);
+    const raw = res.data || {};
+    const sug = MIX_TECHNIQUES[raw.suggested_technique_id] ? raw.suggested_technique_id : plan.active_technique;
+    return {
+      ok: true, provider: res.provider, model: res.model, elapsed_sec: res.elapsed_sec,
+      headline_zh: raw.headline_zh || 'AI 混音总监点评',
+      why_it_works_zh: raw.why_it_works_zh || '',
+      pro_move_zh: raw.pro_move_zh || '',
+      suggested_technique_id: sug,
+      suggested_technique_name: MIX_TECHNIQUES[sug]?.short_zh || sug,
+      use_vocal_mute: 'none'
+    };
+  }
+
   global.fetch = async (input, init = {}) => {
     const urlStr = typeof input === 'string' ? input : input.url;
     if (!urlStr.startsWith('/api/')) return origFetch(input, init);
@@ -1625,30 +1827,54 @@
           missing: ['desktop'],
           install_hint: '下载 macOS / Windows 本地桌面版即可启用本地 GPU Demucs 四分轨'
         },
-        ai_director: {
-          available: false,
-          base_url: 'http://127.0.0.1:11434',
-          models: [],
-          default_model: '',
-          reason: '本地 Ollama AI 音乐总监仅在桌面版可用（下载桌面版并启动本机 Ollama 即可离线使用）。'
-        }
+        ai_director: getWebAiStatus()
       });
     }
 
     if (path === '/api/ai/status') {
-      return jsonResp({
-        ok: true,
-        available: false,
-        models: [],
-        default_model: '',
-        reason: '本地 Ollama AI 音乐总监仅在桌面版可用。'
-      });
+      return jsonResp({ ok: true, ...getWebAiStatus() });
     }
 
-    if ((path === '/api/ai/curate' || path === '/api/ai/coach-pair') && method === 'POST') {
-      return jsonResp({
-        detail: '本地 Ollama AI 音乐总监仅在桌面版运行（请在本地桌面版启动 Ollama 后使用）。'
-      }, 400);
+    if (path === '/api/ai/config' && method === 'POST') {
+      saveWebAiConfig(body || {});
+      return jsonResp({ ok: true, ...getWebAiStatus() });
+    }
+
+    if (path === '/api/ai/test' && method === 'POST') {
+      try {
+        const res = await callWebAiProvider(
+          '你是连接测试助手，只返回 JSON：{"ok": true, "greeting": "Web 版 API 连接成功"}',
+          '请返回上述测试 JSON。',
+          body.provider,
+          body.model
+        );
+        return jsonResp({ ok: true, provider: res.provider, model: res.model, elapsed_sec: res.elapsed_sec, greeting: res.data?.greeting || '连接成功' });
+      } catch (err) {
+        return jsonResp({ detail: err.message || String(err) }, 502);
+      }
+    }
+
+    if (path === '/api/ai/curate' && method === 'POST') {
+      try {
+        const list = getTracksForPlaylist(body.playlist_id || 'default');
+        const res = await curateWebSetlistWithAi(list, body);
+        return jsonResp(res);
+      } catch (err) {
+        return jsonResp({ detail: err.message || String(err) }, 400);
+      }
+    }
+
+    if (path === '/api/ai/coach-pair' && method === 'POST') {
+      try {
+        const trA = store.tracks.find((t) => t.id === body.track_a_id);
+        const trB = store.tracks.find((t) => t.id === body.track_b_id);
+        if (!trA || !trB) return jsonResp({ detail: 'Track not found' }, 404);
+        const plan = buildMixPlanWeb(trA, trB, body.style || 'auto', body.technique || 'auto', body.target_bpm || null);
+        const res = await coachWebPairWithAi(trA, trB, plan, body);
+        return jsonResp(res);
+      } catch (err) {
+        return jsonResp({ detail: err.message || String(err) }, 400);
+      }
     }
 
     if (path === '/api/stems/status') {

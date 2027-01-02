@@ -23,8 +23,8 @@
 | 版本 | 适合场景 | 获取与启动方式 |
 | :--- | :--- | :--- |
 | **🌐 在线网页版** | 零安装体验、随时演示排歌与 26 种换歌技巧 | 直接打开 [在线网页版](https://lililili2587.github.io/dj-usb-studio/)。自带 5 首多风格合成 Demo（含 Darkwave），也支持拖入本地音频浏览器离线分析（零上传），可导出 `rekordbox.xml` 与演出备忘单。 |
-| **🍎 macOS 原生版** | Mac 日常排歌、Demucs 四分轨、Ollama AI 总监与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.7.0-macOS.zip` → 解压到固定目录 → 双击 **`Install-macOS.command`**（首次若提示未验证开发者，右键点「打开」）。安装后自动出现在「应用程序」与 Dock。 |
-| **🪟 Windows 版** | Win10/11 日常排歌、Demucs 四分轨、Ollama AI 总监与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.7.0-Windows.zip` → 解压 → 双击 **`Install-Windows.bat`**，自动创建桌面无黑框单入口快捷方式 **DJ USB Studio**。 |
+| **🍎 macOS 原生版** | Mac 日常排歌、Demucs 四分轨、6 引擎 AI 总监与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.9.0-macOS.zip` → 解压到固定目录 → 双击 **`Install-macOS.command`**（首次若提示未验证开发者，右键点「打开」）。安装后自动出现在「应用程序」与 Dock。 |
+| **🪟 Windows 版** | Win10/11 日常排歌、Demucs 四分轨、6 引擎 AI 总监与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.9.0-Windows.zip` → 解压 → 双击 **`Install-Windows.bat`**，自动创建桌面无黑框单入口快捷方式 **DJ USB Studio**。 |
 
 > **桌面版环境前提**：需本机已安装 **Python 3.10+** 与 **FFmpeg**（Mac 执行 `brew install ffmpeg`，Windows 执行 `winget install Gyan.FFmpeg`）。
 
@@ -59,7 +59,7 @@
   - 每张曲目卡片立即标出上机调速刻度（🟢 `±4%` 无损区 · 🟡 `±4–8%` 降速厚重区 · 🔴 超速移至压轴）；
   - 双碟混音台与整单连播自动把 Deck A / B 同步拨到同一个主速度播放（`±10%` 推钮），提前感受把快歌降速打的沉重律动，过渡结束后依然锁死主速度不跳回原速；
   - 导出的「演出单」同步附上每首歌的目标主速度与精确 Tempo 百分比。
-- **本地 Ollama AI 音乐总监（桌面版）**：点工具栏 **「🧠 AI 音乐总监」**，选择本机已下载的 Ollama 模型（如 `qwen4:35b-a3b` / `gemma4:31b-mlx`）与演出场景描述，AI 会综合 BPM、调性、5D 音色与人声热区生成 **叙事排歌顺序、章节划分与逐首衔接指导**，支持直接点 **「▶ 听衔接」** 试听并一键应用；在混音教练面板中也可随时点 **「🧠 AI 总监点评」** 获取当前两首歌的专属混音口诀。
+- **多引擎 AI 音乐总监（支持 6 大引擎）**：点工具栏 **「🧠 AI 音乐总监」**，可在顶部自由切换 **Ollama 本地模型 / Codex CLI / Antigravity (agy) / Gemini·Claude CLI / OpenAI·DeepSeek·OpenRouter·LM Studio API / Google Gemini 官方 API**（配置与 API Key 仅保存于本机，支持一键测试连接）。AI 会综合 BPM、调性、5D 音色与人声热区生成 **叙事排歌顺序、章节划分与逐首衔接指导**，支持直接点 **「▶ 听衔接」** 试听并一键应用；在混音教练面板中也可随时点 **「🧠 AI 总监点评」** 获取当前两首歌的专属混音口诀。
 - **导入现有歌单全面体检**：如果你已经有一份现成的 DJ 歌单（本地音频文件夹、`rekordbox.xml` 或 `.m3u/.m3u8`），直接拖入或导入后点工具栏的 **「歌单诊断 & 完善」**：
 - **5 维度健康评分（0–100 / S–D 级）**：自动评估 **和声流畅度 / 速度平顺度 / 能量弧线 / 混音锚点准备度 / XDJ-RX3 硬件安全**。
 - **自动揪出 7 类现场隐患**：调性碰撞（给出最小半音一键改调）、BPM 断崖跳变（自动给出目标 BPM 与 Camelot 调性的 **过桥曲补歌建议**）、疑似倍速/半速误判（一键 `×2/÷2`）、开场过炸或连续 E5 疲劳、重复曲目、缺失 Hot Cue 与缺失封面、以及高危 `E-8305` 音频格式。

@@ -1003,7 +1003,7 @@
         ? `<button class="coach-stem-action ${clashHigh && !audit.stems_ready_a ? 'highlight' : ''}" id="btn-coach-mute-b" type="button" title="切换 Deck B 为去人声伴奏并立即重演衔接">${mixer.decks.b.stemMode === 'instrumental' ? '🔊 B恢复原曲' : '🔇 B去人声混'}</button>`
         : '';
       const aiCoachBtn = state.aiDirector?.available
-        ? `<button class="coach-stem-action ai-btn" id="btn-coach-ai-pair" type="button" title="调用本机 Ollama (${escapeHtml(state.aiDirector.default_model || 'LLM')}) 为当前 A→B 输出定制化实战衔接点评">🧠 AI 总监点评</button>`
+        ? `<button class="coach-stem-action ai-btn" id="btn-coach-ai-pair" type="button" title="调用当前 AI 音乐总监（${escapeHtml(state.aiDirector.active_provider_name || 'AI')}）为 A→B 输出定制化实战衔接点评">🧠 AI 总监点评</button>`
         : '';
       const summaryTxt = audit?.summary_zh ? audit.summary_zh : (plan.reason_zh || '');
       anchorsEl.innerHTML = `
@@ -1026,8 +1026,9 @@
         const orig = btn?.textContent || '';
         if (btn) { btn.disabled = true; btn.textContent = '🧠 思考中…'; }
         aiCardEl.style.display = 'flex';
-        aiCardEl.innerHTML = `<div class="coach-ai-meta">⏳ 正在调用本机 Ollama (${escapeHtml(state.aiDirector.default_model || 'LLM')}) 分析这两首歌的衔接策略…</div>`;
+        aiCardEl.innerHTML = `<div class="coach-ai-meta">⏳ 正在调用 <strong>${escapeHtml(state.aiDirector?.active_provider_name || 'AI 音乐总监')}</strong> 分析这两首歌的衔接策略…</div>`;
         try {
+          const activeProv = state.aiDirector?.active_provider || 'ollama';
           const res = await api('/api/ai/coach-pair', {
             method: 'POST',
             body: JSON.stringify({
@@ -1035,7 +1036,8 @@
               track_b_id: dB.track_id,
               technique: plan.active_technique || 'auto',
               target_bpm: state.targetBpmLocked && state.targetBpm >= 50 ? state.targetBpm : null,
-              model: document.getElementById('ai-model-select')?.value || state.aiDirector.default_model || ''
+              provider: activeProv,
+              model: getSelectedAiModelForProvider(activeProv)
             })
           });
           const canApplyTech = res.suggested_technique_id && res.suggested_technique_id !== plan.active_technique;
@@ -1285,8 +1287,8 @@
     const aiDirBtn = document.getElementById('btn-ai-director');
     if (aiDirBtn) {
       aiDirBtn.title = state.aiDirector?.available
-        ? `连接本机 Ollama (${state.aiDirector.default_model})，智能编排叙事排歌顺序与逐首 DJ 衔接指导`
-        : (state.aiDirector?.reason || '启动本机 Ollama 即可启用离线 AI 音乐总监');
+        ? `当前 AI 引擎：${state.aiDirector.active_provider_name || 'AI'}（点击切换 Ollama / Codex / Antigravity / Gemini·Claude CLI / API）`
+        : '点击配置本地 Ollama / Codex CLI / Antigravity CLI 或 OpenAI / DeepSeek / Gemini API';
     }
     if (state.activePlaylistId !== 'all' && !state.playlists.some((p) => p.id === state.activePlaylistId)) {
       state.activePlaylistId = 'default';
@@ -2282,32 +2284,119 @@
     runDemucsStemJob({ playlistId: state.activePlaylistId, force: false });
   });
 
-  // Plan C: Local Ollama AI Music Director Modal
-  function syncAiDirectorModalHeader() {
-    const pill = document.getElementById('ai-status-pill');
-    const sel = document.getElementById('ai-model-select');
-    const runBtn = document.getElementById('btn-ai-run');
+  // Plan C+: Multi-Provider AI Music Director Modal (Ollama / Codex / Antigravity / CLI / OpenAI API / Gemini API)
+  let activeAiProviderTab = 'ollama';
+
+  function getSelectedAiModelForProvider(prov) {
+    if (prov === 'ollama') return document.getElementById('ai-model-select')?.value || state.aiDirector?.providers?.ollama?.default_model || '';
+    if (prov === 'codex') return document.getElementById('ai-codex-model')?.value?.trim() || state.aiDirector?.config?.codex_model || '';
+    if (prov === 'antigravity') return document.getElementById('ai-agy-model')?.value?.trim() || state.aiDirector?.config?.antigravity_model || '';
+    if (prov === 'gemini_cli') return document.getElementById('ai-cli-model')?.value?.trim() || state.aiDirector?.config?.cli_model || '';
+    if (prov === 'openai_api') return document.getElementById('ai-oai-model')?.value?.trim() || state.aiDirector?.config?.openai_model || 'gpt-4o-mini';
+    if (prov === 'gemini_api') return document.getElementById('ai-gem-model')?.value?.trim() || state.aiDirector?.config?.gemini_model || 'gemini-2.5-flash';
+    return '';
+  }
+
+  function collectAiConfigFromForm() {
+    return {
+      provider: activeAiProviderTab,
+      ollama_url: document.getElementById('ai-ollama-url')?.value?.trim() || 'http://127.0.0.1:11434',
+      ollama_model: document.getElementById('ai-model-select')?.value || '',
+      codex_model: document.getElementById('ai-codex-model')?.value?.trim() || '',
+      codex_bin: document.getElementById('ai-codex-bin')?.value?.trim() || '',
+      antigravity_model: document.getElementById('ai-agy-model')?.value?.trim() || '',
+      antigravity_bin: document.getElementById('ai-agy-bin')?.value?.trim() || '',
+      cli_tool: document.getElementById('ai-cli-tool')?.value || 'auto',
+      cli_model: document.getElementById('ai-cli-model')?.value?.trim() || '',
+      cli_bin: document.getElementById('ai-cli-bin')?.value?.trim() || '',
+      openai_base_url: document.getElementById('ai-oai-url')?.value?.trim() || 'https://api.openai.com/v1',
+      openai_api_key: document.getElementById('ai-oai-key')?.value?.trim() || '',
+      openai_model: document.getElementById('ai-oai-model')?.value?.trim() || 'gpt-4o-mini',
+      gemini_api_key: document.getElementById('ai-gem-key')?.value?.trim() || '',
+      gemini_model: document.getElementById('ai-gem-model')?.value?.trim() || 'gemini-2.5-flash'
+    };
+  }
+
+  function populateAiFormFromState() {
     const st = state.aiDirector || {};
-    if (pill) {
-      pill.classList.toggle('online', Boolean(st.available));
-      pill.classList.toggle('offline', !st.available);
-      pill.textContent = st.available
-        ? `🟢 本地 Ollama 在线（${(st.models || []).length} 个模型就绪 · 100% 离线隐私）`
-        : `🟠 ${st.reason || '未检测到本地 Ollama 服务'}`;
+    const cfg = st.config || {};
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null) el.value = String(v); };
+
+    setVal('ai-ollama-url', cfg.ollama_url || st.base_url || 'http://127.0.0.1:11434');
+    setVal('ai-codex-model', cfg.codex_model || '');
+    setVal('ai-codex-bin', cfg.codex_bin || '');
+    setVal('ai-agy-model', cfg.antigravity_model || '');
+    setVal('ai-agy-bin', cfg.antigravity_bin || '');
+    setVal('ai-cli-tool', cfg.cli_tool || 'auto');
+    setVal('ai-cli-model', cfg.cli_model || '');
+    setVal('ai-cli-bin', cfg.cli_bin || '');
+    setVal('ai-oai-url', cfg.openai_base_url || 'https://api.openai.com/v1');
+    setVal('ai-oai-model', cfg.openai_model || 'gpt-4o-mini');
+    setVal('ai-gem-model', cfg.gemini_model || 'gemini-2.5-flash');
+
+    const oaiKeyEl = document.getElementById('ai-oai-key');
+    if (oaiKeyEl) {
+      oaiKeyEl.value = '';
+      oaiKeyEl.placeholder = cfg.has_openai_key ? `已保存 (${cfg.openai_key_masked})，留空保持不变` : 'sk-...（仅保存在本机数据库）';
     }
+    const gemKeyEl = document.getElementById('ai-gem-key');
+    if (gemKeyEl) {
+      gemKeyEl.value = '';
+      gemKeyEl.placeholder = cfg.has_gemini_key ? `已保存 (${cfg.gemini_key_masked})，留空保持不变` : 'AIza...（仅保存在本机数据库）';
+    }
+
+    const sel = document.getElementById('ai-model-select');
     if (sel) {
-      const models = Array.isArray(st.models) ? st.models : [];
+      const models = Array.isArray(st.models) ? st.models : (st.providers?.ollama?.models || []);
       if (models.length) {
-        const prev = sel.value;
+        const want = cfg.ollama_model || st.providers?.ollama?.default_model || models[0];
         sel.innerHTML = models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
-        sel.value = models.includes(prev) ? prev : (st.default_model || models[0]);
+        sel.value = models.includes(want) ? want : models[0];
         sel.disabled = false;
       } else {
-        sel.innerHTML = `<option value="">未检测到模型</option>`;
+        sel.innerHTML = `<option value="">未检测到 Ollama 模型</option>`;
         sel.disabled = true;
       }
     }
-    if (runBtn) runBtn.disabled = !st.available;
+  }
+
+  function syncAiDirectorModalHeader() {
+    const st = state.aiDirector || {};
+    const provs = st.providers || {};
+    const pInfo = provs[activeAiProviderTab] || { available: Boolean(st.available), name: activeAiProviderTab, detail: st.reason || '' };
+
+    document.querySelectorAll('#ai-provider-tabs .ai-prov-tab').forEach((tab) => {
+      const pid = tab.getAttribute('data-ai-provider');
+      tab.classList.toggle('active', pid === activeAiProviderTab);
+      tab.classList.toggle('ready', Boolean(provs[pid]?.available));
+    });
+
+    document.querySelectorAll('#ai-config-panel [data-cfg-pane]').forEach((pane) => {
+      const pid = pane.getAttribute('data-cfg-pane');
+      pane.style.display = pid === activeAiProviderTab ? 'flex' : 'none';
+    });
+
+    const pill = document.getElementById('ai-status-pill');
+    if (pill) {
+      pill.classList.toggle('online', Boolean(pInfo.available));
+      pill.classList.toggle('offline', !pInfo.available);
+      pill.textContent = pInfo.available
+        ? `🟢 ${pInfo.name} 就绪 · ${pInfo.detail}`
+        : `🟠 ${pInfo.name} · ${pInfo.detail || '请先完成配置并保存'}`;
+    }
+  }
+
+  async function saveCurrentAiConfig({ silent = false } = {}) {
+    const payload = collectAiConfigFromForm();
+    const st = await api('/api/ai/config', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    state.aiDirector = st;
+    populateAiFormFromState();
+    syncAiDirectorModalHeader();
+    if (!silent) showToast(`✅ 已保存 AI 引擎配置：${st.active_provider_name || activeAiProviderTab}`);
+    return st;
   }
 
   async function openAiDirectorModal() {
@@ -2317,11 +2406,72 @@
     try {
       const st = await api('/api/ai/status');
       state.aiDirector = st;
+      activeAiProviderTab = st.active_provider || 'ollama';
     } catch {}
+    populateAiFormFromState();
     syncAiDirectorModalHeader();
   }
 
   document.getElementById('btn-ai-director')?.addEventListener('click', openAiDirectorModal);
+
+  document.querySelectorAll('#ai-provider-tabs .ai-prov-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      activeAiProviderTab = tab.getAttribute('data-ai-provider') || 'ollama';
+      syncAiDirectorModalHeader();
+    });
+  });
+
+  document.querySelectorAll('#ai-openai-presets [data-oai-url]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const u = btn.getAttribute('data-oai-url') || '';
+      const m = btn.getAttribute('data-oai-model') || '';
+      const uEl = document.getElementById('ai-oai-url');
+      const mEl = document.getElementById('ai-oai-model');
+      if (uEl) uEl.value = u;
+      if (mEl) mEl.value = m;
+      showToast(`已填入 ${btn.textContent} 预设（填写 API Key 后点保存即可）`);
+    });
+  });
+
+  document.getElementById('btn-ai-save-cfg')?.addEventListener('click', async () => {
+    try {
+      await saveCurrentAiConfig({ silent: false });
+    } catch (err) {
+      showToast(`保存配置失败：${err.message}`);
+    }
+  });
+
+  document.getElementById('btn-ai-test-conn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-ai-test-conn');
+    const pill = document.getElementById('ai-status-pill');
+    const orig = btn?.textContent || '';
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 测试中…'; }
+    try {
+      await saveCurrentAiConfig({ silent: true });
+      const res = await api('/api/ai/test', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: activeAiProviderTab,
+          model: getSelectedAiModelForProvider(activeAiProviderTab)
+        })
+      });
+      if (pill) {
+        pill.classList.add('online');
+        pill.classList.remove('offline');
+        pill.textContent = `🟢 连接成功：${res.model} (${res.elapsed_sec}s) · ${res.greeting}`;
+      }
+      showToast(`✅ ${res.model} 连接测试成功 (${res.elapsed_sec}s)！`, 3400);
+    } catch (err) {
+      if (pill) {
+        pill.classList.remove('online');
+        pill.classList.add('offline');
+        pill.textContent = `🟠 连接失败：${err.message}`;
+      }
+      showToast(`连接测试失败：${err.message}`, 4200);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = orig; }
+    }
+  });
 
   document.querySelectorAll('#ai-preset-row [data-ai-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2335,20 +2485,24 @@
     const resBox = document.getElementById('ai-result-box');
     const applyBtn = document.getElementById('btn-ai-apply-order');
     const brief = document.getElementById('ai-brief-input')?.value?.trim() || '';
-    const model = document.getElementById('ai-model-select')?.value || state.aiDirector?.default_model || '';
 
     if (runBtn) { runBtn.disabled = true; runBtn.textContent = '🧠 正在编排…'; }
     if (applyBtn) applyBtn.style.display = 'none';
-    if (resBox) {
-      resBox.innerHTML = `<div class="ai-empty-hint">⏳ 本地模型 <strong>${escapeHtml(model)}</strong> 正在综合分析当前歌单的 BPM、Camelot 调性、5D 音色指纹、人声热区与 Demucs 分轨状态，构思演出叙事与逐首衔接方案（约需 5–20 秒）…</div>`;
-    }
-
     try {
+      // Persist any newly selected provider / model / API key automatically before running!
+      const st = await saveCurrentAiConfig({ silent: true });
+      const provName = st.providers?.[activeAiProviderTab]?.name || activeAiProviderTab;
+      const model = getSelectedAiModelForProvider(activeAiProviderTab);
+      if (resBox) {
+        resBox.innerHTML = `<div class="ai-empty-hint">⏳ 正在通过 <strong>${escapeHtml(provName)}${model ? ` (${escapeHtml(model)})` : ''}</strong> 综合分析当前歌单的 BPM、Camelot 调性、5D 音色指纹、人声热区与 Demucs 分轨状态，构思演出叙事与逐首衔接方案…</div>`;
+      }
+
       const res = await api('/api/ai/curate', {
         method: 'POST',
         body: JSON.stringify({
           playlist_id: state.activePlaylistId,
           brief,
+          provider: activeAiProviderTab,
           model,
           target_bpm: state.targetBpmLocked && state.targetBpm >= 50 ? state.targetBpm : null,
           tolerance_pct: state.targetBpmTolerance || 8
@@ -2419,7 +2573,7 @@
         resBox.innerHTML = `<div class="ai-empty-hint" style="color:#fda4af;">AI 编排失败：${escapeHtml(err.message)}</div>`;
       }
     } finally {
-      if (runBtn) { runBtn.disabled = !state.aiDirector?.available; runBtn.textContent = '✨ 开始 AI 编排'; }
+      if (runBtn) { runBtn.disabled = false; runBtn.textContent = '✨ 开始 AI 编排'; }
     }
   });
 

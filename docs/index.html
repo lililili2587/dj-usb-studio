@@ -353,7 +353,7 @@
             <span>Demucs 分轨</span>
           </button>
 
-          <button class="btn sm ai-director-btn" id="btn-ai-director" type="button" title="连接本机 Ollama 开源大模型，基于 BPM/调性/音色/人声热区生成叙事化排歌方案与逐首 DJ 衔接指导">
+          <button class="btn sm ai-director-btn" id="btn-ai-director" type="button" title="支持接入本地 Ollama / Codex CLI / Antigravity CLI / Gemini CLI 或 OpenAI / DeepSeek / Gemini API，智能编排 Set 叙事顺序与逐首衔接指导">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v1a3 3 0 0 1 2 5.2A4 4 0 0 1 16 19h-1v2a1 1 0 0 1-2 0v-2h-2v2a1 1 0 0 1-2 0v-2H8a4 4 0 0 1-2-6.8A3 3 0 0 1 8 7V6a4 4 0 0 1 4-4z"/></svg>
             <span>AI 音乐总监</span>
           </button>
@@ -673,20 +673,133 @@
     </div>
   </div>
 
-  <!-- Modal 6: Local Ollama AI Music Director -->
-  <div class="modal-backdrop" id="modal-ai-director" role="dialog" aria-modal="true" aria-label="本地 Ollama AI 音乐总监">
+  <!-- Modal 6: Multi-Provider AI Music Director (Ollama / Codex CLI / Antigravity CLI / Gemini CLI / OpenAI & Gemini API) -->
+  <div class="modal-backdrop" id="modal-ai-director" role="dialog" aria-modal="true" aria-label="AI 音乐总监">
     <div class="modal modal-xl">
       <div class="modal-head">
-        <h3>🧠 本地 Ollama AI 音乐总监（离线 Set 叙事编排 &amp; 衔接顾问）</h3>
+        <h3>🧠 AI 音乐总监（支持 Ollama · Codex · Antigravity · Gemini/Claude CLI · 各类 API）</h3>
         <button class="close-btn" data-close-modal="modal-ai-director" type="button">×</button>
       </div>
 
-      <div class="ai-director-bar">
-        <div class="ai-status-pill" id="ai-status-pill">检测本机 Ollama…</div>
-        <label class="ai-model-label">
-          <span>本地模型：</span>
-          <select class="text-input ai-model-select" id="ai-model-select"></select>
-        </label>
+      <!-- Provider Selector Tabs -->
+      <div class="ai-provider-tabs" id="ai-provider-tabs">
+        <button class="ai-prov-tab active" data-ai-provider="ollama" type="button"><span class="prov-dot"></span>Ollama 本地</button>
+        <button class="ai-prov-tab" data-ai-provider="codex" type="button"><span class="prov-dot"></span>Codex CLI</button>
+        <button class="ai-prov-tab" data-ai-provider="antigravity" type="button"><span class="prov-dot"></span>Antigravity (agy)</button>
+        <button class="ai-prov-tab" data-ai-provider="gemini_cli" type="button"><span class="prov-dot"></span>Gemini/Claude CLI</button>
+        <button class="ai-prov-tab" data-ai-provider="openai_api" type="button"><span class="prov-dot"></span>OpenAI / DeepSeek API</button>
+        <button class="ai-prov-tab" data-ai-provider="gemini_api" type="button"><span class="prov-dot"></span>Gemini 官方 API</button>
+      </div>
+
+      <!-- Dynamic Per-Provider Connection & Config Strip -->
+      <div class="ai-config-panel" id="ai-config-panel">
+        <div class="ai-director-bar">
+          <div class="ai-status-pill" id="ai-status-pill">正在检测本机 AI 引擎…</div>
+          <div class="ai-config-actions">
+            <button class="btn sm" id="btn-ai-save-cfg" type="button" title="保存当前引擎与 API 配置到本地数据库">💾 保存配置</button>
+            <button class="btn sm" id="btn-ai-test-conn" type="button" title="发送轻量测试请求确认当前引擎已连通">🔌 测试连接</button>
+          </div>
+        </div>
+
+        <!-- 1. Ollama Config -->
+        <div class="ai-cfg-pane" data-cfg-pane="ollama">
+          <label class="ai-field">
+            <span>Ollama 地址：</span>
+            <input class="text-input" id="ai-ollama-url" type="text" value="http://127.0.0.1:11434" placeholder="http://127.0.0.1:11434" />
+          </label>
+          <label class="ai-field">
+            <span>本地模型：</span>
+            <select class="text-input ai-model-select" id="ai-model-select"></select>
+          </label>
+        </div>
+
+        <!-- 2. Codex CLI Config -->
+        <div class="ai-cfg-pane" data-cfg-pane="codex" style="display:none;">
+          <label class="ai-field">
+            <span>模型名（留空用默认）：</span>
+            <input class="text-input" id="ai-codex-model" type="text" placeholder="如 gpt-5.3-codex / o3（留空使用本机默认）" />
+          </label>
+          <label class="ai-field">
+            <span>codex 路径（自动检测）：</span>
+            <input class="text-input" id="ai-codex-bin" type="text" placeholder="留空自动搜索 PATH，或填绝对路径" />
+          </label>
+        </div>
+
+        <!-- 3. Antigravity CLI Config -->
+        <div class="ai-cfg-pane" data-cfg-pane="antigravity" style="display:none;">
+          <label class="ai-field">
+            <span>模型名（留空用默认）：</span>
+            <input class="text-input" id="ai-agy-model" type="text" placeholder="如 gemini-4-neon / flash（留空使用本机默认）" />
+          </label>
+          <label class="ai-field">
+            <span>agy 路径（自动检测）：</span>
+            <input class="text-input" id="ai-agy-bin" type="text" placeholder="留空自动搜索 PATH，或填 agy 绝对路径" />
+          </label>
+        </div>
+
+        <!-- 4. Gemini / Claude CLI Config -->
+        <div class="ai-cfg-pane" data-cfg-pane="gemini_cli" style="display:none;">
+          <label class="ai-field">
+            <span>本机 CLI：</span>
+            <select class="text-input" id="ai-cli-tool">
+              <option value="auto">自动选择已安装 CLI</option>
+              <option value="gemini-api">gemini-api CLI</option>
+              <option value="gemini">Gemini CLI</option>
+              <option value="claude">Claude Code CLI</option>
+            </select>
+          </label>
+          <label class="ai-field">
+            <span>模型名（可选）：</span>
+            <input class="text-input" id="ai-cli-model" type="text" placeholder="如 gemini-4-neon / claude-sonnet-4-5" />
+          </label>
+          <label class="ai-field">
+            <span>自定义路径（可选）：</span>
+            <input class="text-input" id="ai-cli-bin" type="text" placeholder="留空自动检测" />
+          </label>
+        </div>
+
+        <!-- 5. OpenAI-Compatible API Config -->
+        <div class="ai-cfg-pane vertical" data-cfg-pane="openai_api" style="display:none;">
+          <div class="ai-api-presets" id="ai-openai-presets">
+            <span style="font-size:11px;color:var(--label-3);">快速预设：</span>
+            <button class="chip-btn" type="button" data-oai-url="https://api.openai.com/v1" data-oai-model="gpt-4o-mini">OpenAI</button>
+            <button class="chip-btn" type="button" data-oai-url="https://api.deepseek.com/v1" data-oai-model="deepseek-chat">DeepSeek</button>
+            <button class="chip-btn" type="button" data-oai-url="https://openrouter.ai/api/v1" data-oai-model="google/gemini-2.5-flash">OpenRouter</button>
+            <button class="chip-btn" type="button" data-oai-url="https://api.siliconflow.cn/v1" data-oai-model="Qwen/Qwen2.5-72B-Instruct">硅基流动</button>
+            <button class="chip-btn" type="button" data-oai-url="http://127.0.0.1:1234/v1" data-oai-model="local-model">LM Studio (本地)</button>
+          </div>
+          <div class="ai-cfg-row">
+            <label class="ai-field">
+              <span>Base URL：</span>
+              <input class="text-input" id="ai-oai-url" type="text" placeholder="https://api.openai.com/v1" />
+            </label>
+            <label class="ai-field">
+              <span>API Key：</span>
+              <input class="text-input" id="ai-oai-key" type="password" autocomplete="off" placeholder="sk-...（仅保存在本机数据库）" />
+            </label>
+            <label class="ai-field">
+              <span>模型名：</span>
+              <input class="text-input" id="ai-oai-model" type="text" placeholder="gpt-4o-mini / deepseek-chat" />
+            </label>
+          </div>
+        </div>
+
+        <!-- 6. Google Gemini Official REST API Config -->
+        <div class="ai-cfg-pane" data-cfg-pane="gemini_api" style="display:none;">
+          <label class="ai-field">
+            <span>Gemini API Key：</span>
+            <input class="text-input" id="ai-gem-key" type="password" autocomplete="off" placeholder="AIza...（仅保存在本机数据库）" />
+          </label>
+          <label class="ai-field">
+            <span>模型名：</span>
+            <input class="text-input" id="ai-gem-model" type="text" list="ai-gem-model-list" value="gemini-2.5-flash" placeholder="gemini-2.5-flash" />
+            <datalist id="ai-gem-model-list">
+              <option value="gemini-2.5-flash"></option>
+              <option value="gemini-2.5-pro"></option>
+              <option value="gemini-2.0-flash"></option>
+            </datalist>
+          </label>
+        </div>
       </div>
 
       <div class="ai-preset-row" id="ai-preset-row">
@@ -702,7 +815,7 @@
       </div>
 
       <div class="ai-result-box" id="ai-result-box">
-        <div class="ai-empty-hint">点击上方场景预设或输入自定义演出需求，本机 Ollama 模型将读取当前歌单每首歌的 <strong>BPM / Camelot 调性 / 5D 音色质感 / 人声热区 / Demucs 分轨状态</strong>，生成完整排歌顺序、演出章节与逐首衔接指导（100% 本地隐私离线运行）。</div>
+        <div class="ai-empty-hint">顶部可自由切换 <strong>Ollama 本地模型 / Codex CLI / Antigravity (agy) / Gemini·Claude CLI / OpenAI·DeepSeek API / Google Gemini API</strong>。点击上方场景预设或输入自定义演出需求，AI 将综合全单 <strong>BPM / Camelot 调性 / 5D 音色 / 人声热区 / Demucs 分轨状态</strong> 输出完整排歌顺序、演出章节与逐首衔接指导。</div>
       </div>
 
       <div class="modal-foot">

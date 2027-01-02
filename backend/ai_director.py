@@ -1,25 +1,34 @@
-"""Plan C: Local Ollama AI Music Director & Transition Coach for DJ USB Studio.
+"""Plan C+ (v1.9.0): Multi-Provider AI Music Director & Transition Coach for DJ USB Studio.
 
-Connects directly to the user's local Ollama daemon (default http://127.0.0.1:11434)
-bypassing OS HTTP proxies so macOS/Windows VPNs never break localhost requests.
-Supports `qwen4`, `gemma4`, `qwen3`, `llama3`, or any locally installed Ollama model.
+Supported AI Providers (selectable & persisted locally in SQLite settings):
+1. `ollama`       - Local Ollama daemon (100% offline, bypasses OS proxy)
+2. `codex`        - Local OpenAI Codex CLI (`codex exec --sandbox read-only --ephemeral`)
+3. `antigravity`  - Local Antigravity CLI (`agy -p ...`)
+4. `gemini_cli`   - Local Gemini API CLI (`gemini-api generate`) / Gemini CLI / Claude CLI
+5. `openai_api`   - Any OpenAI-compatible HTTP API (OpenAI / DeepSeek / OpenRouter / SiliconFlow / LM Studio / Custom)
+6. `gemini_api`   - Google Gemini REST API (`generativelanguage.googleapis.com`)
 
 Design guarantees:
-- Compact pipe-delimited track table + short integer indices (`1..N`) instead of raw UUIDs
-  (cuts prompt/output tokens by ~75% and handles 30-50+ track club sets in ~8-18s).
-- Generous `num_ctx=16384`, `num_predict=4096` + defensive JSON repair for trailing commas
-  or truncated tails so local models never fail mid-JSON.
+- Compact pipe-delimited track table + short integer indices (`1..N`) instead of raw UUIDs.
+- Defensive JSON extraction & truncated-JSON auto-repair across all providers.
 - Deterministic Python validation guarantees zero dropped or duplicated tracks.
+- API keys stored strictly in local `data/library.db` and masked in all status responses.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import platform
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .dj_mix_engine import MIX_TECHNIQUES
@@ -27,7 +36,7 @@ from .dj_mix_engine import MIX_TECHNIQUES
 DEFAULT_OLLAMA_URL = os.environ.get("DJUSB_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 _DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-_PREFERRED_MODEL_PREFIXES = (
+_PREFERRED_OLLAMA_PREFIXES = (
     "qwen4",
     "gemma4",
     "qwen3",
@@ -38,62 +47,294 @@ _PREFERRED_MODEL_PREFIXES = (
     "mistral",
 )
 
+DEFAULT_AI_CONFIG: Dict[str, Any] = {
+    "provider": "ollama",
+    "ollama_url": DEFAULT_OLLAMA_URL,
+    "ollama_model": "",
+    "codex_bin": "",
+    "codex_model": "",
+    "antigravity_bin": "",
+    "antigravity_model": "",
+    "cli_tool": "auto",  # auto | gemini-api | gemini | claude
+    "cli_bin": "",
+    "cli_model": "",
+    "openai_base_url": "https://api.openai.com/v1",
+    "openai_api_key": "",
+    "openai_model": "gpt-4o-mini",
+    "gemini_api_key": "",
+    "gemini_model": "gemini-2.5-flash",
+}
 
-def _ollama_http_json(
+
+def merge_ai_config(saved: Optional[Dict[str, Any]] = None, overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    cfg = dict(DEFAULT_AI_CONFIG)
+    if isinstance(saved, dict):
+        for k, v in saved.items():
+            if k in cfg and v is not None:
+                cfg[k] = v
+    if isinstance(overrides, dict):
+        for k, v in overrides.items():
+            if k in cfg and v is not None:
+                # Preserve existing secret if UI sends empty string unless explicitly clearing
+                if k in ("openai_api_key", "gemini_api_key") and str(v) == "" and not overrides.get(f"clear_{k}"):
+                    continue
+                cfg[k] = v
+    return cfg
+
+
+def _mask_secret(val: str) -> str:
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 8:
+        return "••••"
+    return f"{s[:4]}••••{s[-4:]}"
+
+
+def sanitize_ai_config_for_ui(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Never send raw API keys back in public state/status payloads; return masked previews instead."""
+    out = dict(cfg)
+    raw_oai = str(out.pop("openai_api_key", "") or "").strip()
+    raw_gem = str(out.pop("gemini_api_key", "") or "").strip()
+    out["has_openai_key"] = bool(raw_oai)
+    out["openai_key_masked"] = _mask_secret(raw_oai)
+    out["has_gemini_key"] = bool(raw_gem)
+    out["gemini_key_masked"] = _mask_secret(raw_gem)
+    return out
+
+
+# ==========================================
+# Cross-Platform CLI Discovery & HTTP Helpers
+# ==========================================
+def _build_augmented_env() -> Dict[str, str]:
+    env = os.environ.copy()
+    home = str(Path.home())
+    extra_dirs: List[str] = []
+    if platform.system() == "Windows":
+        appdata = env.get("APPDATA", "")
+        localapp = env.get("LOCALAPPDATA", "")
+        for p in (
+            os.path.join(appdata, "npm") if appdata else "",
+            os.path.join(localapp, "Programs", "Antigravity", "bin") if localapp else "",
+            os.path.join(home, ".local", "bin"),
+            os.path.join(home, ".cargo", "bin"),
+        ):
+            if p and os.path.isdir(p):
+                extra_dirs.append(p)
+    else:
+        candidates = [
+            f"{home}/.local/bin",
+            f"{home}/.npm-global/bin",
+            f"{home}/.antigravity/antigravity/bin",
+            f"{home}/.antigravity-ide/antigravity-ide/bin",
+            f"{home}/.hermes/node/bin",
+            f"{home}/.volta/bin",
+            f"{home}/.bun/bin",
+            f"{home}/.cargo/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/Applications/Antigravity.app/Contents/Resources/bin",
+            "/Applications/Antigravity.app/Contents/Resources/app/bin",
+        ]
+        # Also include active nvm / fnm node bin dirs if present
+        nvm_dir = Path(home) / ".nvm" / "versions" / "node"
+        if nvm_dir.is_dir():
+            for child in sorted(nvm_dir.iterdir(), reverse=True):
+                b = child / "bin"
+                if b.is_dir():
+                    candidates.append(str(b))
+        for p in candidates:
+            if os.path.isdir(p):
+                extra_dirs.append(p)
+
+    cur_path = env.get("PATH", "")
+    sep = ";" if platform.system() == "Windows" else ":"
+    merged = sep.join(extra_dirs + ([cur_path] if cur_path else []))
+    env["PATH"] = merged
+    return env
+
+
+def _find_cli_binary(names: List[str], custom_path: str = "") -> str:
+    if custom_path:
+        cp = Path(custom_path).expanduser()
+        if cp.is_file() and os.access(str(cp), os.X_OK):
+            return str(cp)
+    env = _build_augmented_env()
+    search_path = env.get("PATH", "")
+    for name in names:
+        hit = shutil.which(name, path=search_path)
+        if hit:
+            return hit
+    return ""
+
+
+def _http_json(
     url: str,
     payload: Optional[Dict[str, Any]] = None,
+    headers: Optional[Dict[str, str]] = None,
     timeout: float = 120.0,
+    bypass_proxy: bool = False,
 ) -> Dict[str, Any]:
-    headers = {"Content-Type": "application/json"}
+    hdrs = {"Content-Type": "application/json", "Accept": "application/json"}
+    if headers:
+        hdrs.update(headers)
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
-    with _DIRECT_OPENER.open(req, timeout=timeout) as resp:
+    req = urllib.request.Request(url, data=data, headers=hdrs, method="POST" if data is not None else "GET")
+    opener = _DIRECT_OPENER if bypass_proxy else urllib.request.build_opener()
+    with opener.open(req, timeout=timeout) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
         return json.loads(raw)
 
 
-def _pick_default_model(model_names: List[str]) -> str:
+def _is_local_url(url: str) -> bool:
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        return host in ("127.0.0.1", "localhost", "::1", "0.0.0.0")
+    except Exception:
+        return False
+
+
+def _pick_default_ollama_model(model_names: List[str]) -> str:
     if not model_names:
         return ""
-    for pref in _PREFERRED_MODEL_PREFIXES:
+    for pref in _PREFERRED_OLLAMA_PREFIXES:
         for name in model_names:
             if name.lower().startswith(pref):
                 return name
     return model_names[0]
 
 
-def get_ai_director_status(base_url: str = DEFAULT_OLLAMA_URL) -> Dict[str, Any]:
-    """Probe local Ollama daemon and return installed models without blocking UI."""
+def _probe_ollama(base_url: str) -> Dict[str, Any]:
     url = (base_url or DEFAULT_OLLAMA_URL).rstrip("/")
     try:
-        data = _ollama_http_json(f"{url}/api/tags", payload=None, timeout=1.2)
+        data = _http_json(f"{url}/api/tags", timeout=1.2, bypass_proxy=_is_local_url(url))
         raw_models = data.get("models") or []
         names = [str(m.get("name") or "").strip() for m in raw_models if m.get("name")]
         if not names:
             return {
                 "available": False,
-                "base_url": url,
                 "models": [],
                 "default_model": "",
                 "reason": "Ollama 已运行但未检测到已下载模型，请先执行 ollama pull gemma4 或 ollama pull qwen3。",
             }
         return {
             "available": True,
-            "base_url": url,
             "models": names,
-            "default_model": _pick_default_model(names),
+            "default_model": _pick_default_ollama_model(names),
             "reason": "",
         }
     except Exception:
         return {
             "available": False,
-            "base_url": url,
             "models": [],
             "default_model": "",
-            "reason": "未检测到本地 Ollama 服务 (127.0.0.1:11434)。启动 Ollama 后即可使用免费离线 AI 音乐总监。",
+            "reason": f"未检测到本地 Ollama ({url})。",
         }
 
 
+def get_ai_director_status(saved_config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Probe all 6 AI providers (Ollama, Codex CLI, Antigravity CLI, Gemini/Claude CLI, OpenAI API, Gemini API)."""
+    cfg = merge_ai_config(saved_config)
+
+    ollama_info = _probe_ollama(str(cfg.get("ollama_url") or DEFAULT_OLLAMA_URL))
+    codex_bin = _find_cli_binary(["codex", "codex.cmd"], str(cfg.get("codex_bin") or ""))
+    agy_bin = _find_cli_binary(["agy", "agy.cmd", "antigravity"], str(cfg.get("antigravity_bin") or ""))
+
+    gemini_api_bin = _find_cli_binary(["gemini-api", "gemini-api.exe"], "")
+    gemini_bin = _find_cli_binary(["gemini", "gemini.cmd"], "")
+    claude_bin = _find_cli_binary(["claude", "claude.cmd"], "")
+    cli_custom = str(cfg.get("cli_bin") or "").strip()
+    detected_clis: List[Dict[str, str]] = []
+    if gemini_api_bin:
+        detected_clis.append({"id": "gemini-api", "label": "gemini-api CLI", "path": gemini_api_bin})
+    if gemini_bin:
+        detected_clis.append({"id": "gemini", "label": "Gemini CLI", "path": gemini_bin})
+    if claude_bin:
+        detected_clis.append({"id": "claude", "label": "Claude Code CLI", "path": claude_bin})
+    if cli_custom and _find_cli_binary([], cli_custom):
+        detected_clis.insert(0, {"id": "custom", "label": Path(cli_custom).name, "path": cli_custom})
+
+    oai_url = str(cfg.get("openai_base_url") or "").strip()
+    oai_key = str(cfg.get("openai_api_key") or "").strip()
+    oai_ready = bool(oai_url and (oai_key or _is_local_url(oai_url)))
+
+    gem_key = str(cfg.get("gemini_api_key") or "").strip()
+    gem_ready = bool(gem_key)
+
+    providers = {
+        "ollama": {
+            "id": "ollama",
+            "name": "本地 Ollama（离线免费）",
+            "available": ollama_info["available"],
+            "models": ollama_info["models"],
+            "default_model": cfg.get("ollama_model") or ollama_info["default_model"],
+            "detail": f"已就绪 {len(ollama_info['models'])} 个本地模型" if ollama_info["available"] else ollama_info["reason"],
+        },
+        "codex": {
+            "id": "codex",
+            "name": "本地 Codex CLI",
+            "available": bool(codex_bin),
+            "binary": codex_bin,
+            "default_model": str(cfg.get("codex_model") or ""),
+            "detail": f"已检测到 {codex_bin}" if codex_bin else "未检测到 codex 命令（可 npm i -g @openai/codex 或手动填路径）",
+        },
+        "antigravity": {
+            "id": "antigravity",
+            "name": "本地 Antigravity CLI (agy)",
+            "available": bool(agy_bin),
+            "binary": agy_bin,
+            "default_model": str(cfg.get("antigravity_model") or ""),
+            "detail": f"已检测到 {agy_bin}" if agy_bin else "未检测到 agy 命令（安装 Antigravity CLI 或手动指定路径即可直连）",
+        },
+        "gemini_cli": {
+            "id": "gemini_cli",
+            "name": "本地 Gemini / Claude CLI",
+            "available": len(detected_clis) > 0,
+            "clis": detected_clis,
+            "default_model": str(cfg.get("cli_model") or ""),
+            "detail": f"已检测到 {', '.join(c['label'] for c in detected_clis)}" if detected_clis else "未检测到 gemini-api / gemini / claude CLI",
+        },
+        "openai_api": {
+            "id": "openai_api",
+            "name": "OpenAI / DeepSeek / 兼容 API",
+            "available": oai_ready,
+            "default_model": str(cfg.get("openai_model") or "gpt-4o-mini"),
+            "detail": f"{oai_url} · {cfg.get('openai_model') or 'gpt-4o-mini'}" if oai_ready else "请填写 Base URL、API Key 与模型名（支持 DeepSeek / OpenRouter / LM Studio）",
+        },
+        "gemini_api": {
+            "id": "gemini_api",
+            "name": "Google Gemini 官方 API",
+            "available": gem_ready,
+            "default_model": str(cfg.get("gemini_model") or "gemini-2.5-flash"),
+            "detail": f"Gemini API · {cfg.get('gemini_model') or 'gemini-2.5-flash'}" if gem_ready else "请填写 Google AI Studio API Key (AIza...)",
+        },
+    }
+
+    active_provider = str(cfg.get("provider") or "ollama")
+    if active_provider not in providers:
+        active_provider = "ollama"
+    active_info = providers[active_provider]
+    any_available = any(p["available"] for p in providers.values())
+
+    # Preserve legacy top-level keys (`available`, `models`, `default_model`) for seamless compatibility
+    return {
+        "available": active_info["available"] or any_available,
+        "active_available": active_info["available"],
+        "active_provider": active_provider,
+        "active_provider_name": active_info["name"],
+        "active_detail": active_info["detail"],
+        "base_url": str(cfg.get("ollama_url") or DEFAULT_OLLAMA_URL),
+        "models": ollama_info["models"],
+        "default_model": active_info.get("default_model") or ollama_info["default_model"],
+        "reason": "" if active_info["available"] else active_info["detail"],
+        "providers": providers,
+        "config": sanitize_ai_config_for_ui(cfg),
+    }
+
+
+# ==========================================
+# Defensive JSON Extraction & Truncation Repair
+# ==========================================
 def _try_parse_json_dict(s: str) -> Optional[Dict[str, Any]]:
     try:
         obj = json.loads(s, strict=False)
@@ -101,7 +342,6 @@ def _try_parse_json_dict(s: str) -> Optional[Dict[str, Any]]:
             return obj
     except Exception:
         pass
-    # Fix common trailing commas before } or ]
     cleaned = re.sub(r",\s*([}\]])", r"\1", s)
     try:
         obj = json.loads(cleaned, strict=False)
@@ -113,14 +353,13 @@ def _try_parse_json_dict(s: str) -> Optional[Dict[str, Any]]:
 
 
 def _repair_truncated_json(s: str) -> Optional[Dict[str, Any]]:
-    """Recover a valid JSON dict even if a local LLM got truncated near the end of an array/object."""
+    """Recover a valid JSON dict even if a model got truncated near the end of an array/object."""
     first = s.find("{")
     if first < 0:
         return None
     body = s[first:].strip()
-    # Try progressively trimming back to the last clean boundary (',', '}', ']') and auto-closing open brackets
     candidates = [body]
-    for m in reversed(list(re.finditer(r"[\}\]\d\"]", body))):
+    for m in reversed(list(re.finditer(r'[\}\]\d"]', body))):
         pos = m.end()
         if pos < len(body) - 1:
             candidates.append(body[:pos])
@@ -129,7 +368,6 @@ def _repair_truncated_json(s: str) -> Optional[Dict[str, Any]]:
 
     for cand in candidates:
         cand = cand.rstrip(" \t\r\n,:")
-        # Count unclosed string & brackets
         in_str = False
         esc = False
         stack: List[str] = []
@@ -162,12 +400,15 @@ def _repair_truncated_json(s: str) -> Optional[Dict[str, Any]]:
 
 
 def _extract_json_object(text: str, done_reason: str = "") -> Dict[str, Any]:
-    """Defensively strip <think> blocks / markdown fences, repair minor syntax or truncation, and parse JSON."""
     s = str(text or "").strip()
     s = re.sub(r"<think>[\s\S]*?</think>", "", s, flags=re.IGNORECASE).strip()
-    if s.startswith("```"):
-        s = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", s)
-        s = re.sub(r"\s*```$", "", s).strip()
+    # Extract fenced json block if present anywhere inside conversational reply
+    fence = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", s, flags=re.IGNORECASE)
+    if fence:
+        inner = fence.group(1).strip()
+        p_inner = _try_parse_json_dict(inner)
+        if p_inner:
+            return p_inner
 
     direct = _try_parse_json_dict(s)
     if direct:
@@ -185,65 +426,326 @@ def _extract_json_object(text: str, done_reason: str = "") -> Dict[str, Any]:
         return repaired
 
     reason_hint = f" (done_reason={done_reason}, len={len(s)})" if done_reason else f" (len={len(s)})"
-    raise ValueError(f"本地大模型未返回有效 JSON 格式{reason_hint}，请重试或切换模型。")
+    raise ValueError(f"AI 未返回有效 JSON 格式{reason_hint}，请重试或切换引擎/模型。")
 
 
-def _call_ollama_json(
-    system_prompt: str,
-    user_prompt: str,
-    model: str = "",
-    base_url: str = DEFAULT_OLLAMA_URL,
-    timeout: float = 140.0,
-    num_predict: int = 4096,
-) -> Dict[str, Any]:
-    status = get_ai_director_status(base_url)
-    if not status["available"]:
-        raise RuntimeError(status["reason"])
+# ==========================================
+# Provider Dispatchers
+# ==========================================
+def _call_ollama(system_prompt: str, user_prompt: str, cfg: Dict[str, Any], model_override: str, timeout: float, num_predict: int) -> Dict[str, Any]:
+    url = str(cfg.get("ollama_url") or DEFAULT_OLLAMA_URL).rstrip("/")
+    info = _probe_ollama(url)
+    if not info["available"]:
+        raise RuntimeError(info["reason"])
+    chosen = (model_override or str(cfg.get("ollama_model") or "")).strip()
+    if chosen not in info["models"]:
+        chosen = info["default_model"]
 
-    chosen_model = model.strip() if (model and model.strip() in status["models"]) else status["default_model"]
-    url = status["base_url"]
     t0 = time.time()
-
     payload = {
-        "model": chosen_model,
+        "model": chosen,
         "stream": False,
         "think": False,
         "format": "json",
-        "options": {
-            "temperature": 0.35,
-            "num_ctx": 16384,
-            "num_predict": num_predict,
-        },
+        "options": {"temperature": 0.35, "num_ctx": 16384, "num_predict": num_predict},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    try:
+        resp = _http_json(f"{url}/api/chat", payload=payload, timeout=timeout, bypass_proxy=_is_local_url(url))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 400:
+            payload.pop("think", None)
+            resp = _http_json(f"{url}/api/chat", payload=payload, timeout=timeout, bypass_proxy=_is_local_url(url))
+        else:
+            raise RuntimeError(f"Ollama 请求失败 (HTTP {exc.code})：{exc.reason}")
+
+    msg = resp.get("message") or {}
+    content = str(msg.get("content") or resp.get("response") or "").strip()
+    if not content and msg.get("thinking"):
+        content = str(msg.get("thinking") or "").strip()
+    return {
+        "provider": "ollama",
+        "model": f"Ollama · {chosen}",
+        "elapsed_sec": round(time.time() - t0, 2),
+        "data": _extract_json_object(content, done_reason=str(resp.get("done_reason") or "")),
+    }
+
+
+def _call_codex_cli(system_prompt: str, user_prompt: str, cfg: Dict[str, Any], model_override: str, timeout: float) -> Dict[str, Any]:
+    bin_path = _find_cli_binary(["codex", "codex.cmd"], str(cfg.get("codex_bin") or ""))
+    if not bin_path:
+        raise RuntimeError("未找到本机 `codex` CLI。请先安装（npm i -g @openai/codex && codex login）或在设置中指定 codex 可执行文件路径。")
+    chosen = (model_override or str(cfg.get("codex_model") or "")).strip()
+    combined = f"{system_prompt}\n\n---\n\n{user_prompt}\n\n请只输出纯 JSON 对象，不要包含额外解释文字。"
+    t0 = time.time()
+
+    with tempfile.TemporaryDirectory() as td:
+        out_file = Path(td) / "codex_last.txt"
+        cmd = [
+            bin_path,
+            "exec",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+            "--ephemeral",
+            "-o",
+            str(out_file),
+        ]
+        if chosen:
+            cmd.extend(["-m", chosen])
+        cmd.append("-")
+
+        proc = subprocess.run(
+            cmd,
+            input=combined,
+            capture_output=True,
+            text=True,
+            env=_build_augmented_env(),
+            timeout=timeout,
+        )
+        content = out_file.read_text(encoding="utf-8", errors="replace").strip() if out_file.is_file() else ""
+        if not content:
+            content = (proc.stdout or "").strip()
+        if proc.returncode != 0 and not content:
+            err = (proc.stderr or proc.stdout or "").strip()[-320:]
+            raise RuntimeError(f"Codex CLI 执行失败 (code {proc.returncode})：{err}")
+
+    return {
+        "provider": "codex",
+        "model": f"Codex CLI{f' · {chosen}' if chosen else ''}",
+        "elapsed_sec": round(time.time() - t0, 2),
+        "data": _extract_json_object(content),
+    }
+
+
+def _call_antigravity_cli(system_prompt: str, user_prompt: str, cfg: Dict[str, Any], model_override: str, timeout: float) -> Dict[str, Any]:
+    bin_path = _find_cli_binary(["agy", "agy.cmd", "antigravity"], str(cfg.get("antigravity_bin") or ""))
+    if not bin_path:
+        raise RuntimeError("未找到本机 `agy` (Antigravity CLI)。请安装 Antigravity CLI 并在终端登录，或在设置中指定 agy 路径。")
+    chosen = (model_override or str(cfg.get("antigravity_model") or "")).strip()
+    combined = f"{system_prompt}\n\n---\n\n{user_prompt}\n\n请严格只输出纯 JSON 对象。"
+    t0 = time.time()
+
+    cmd = [bin_path, "-p", combined, "--output-format", "text"]
+    if chosen:
+        cmd.extend(["--model", chosen])
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        env=_build_augmented_env(),
+        timeout=timeout,
+    )
+    content = (proc.stdout or "").strip()
+    if proc.returncode != 0 and not content:
+        err = (proc.stderr or "").strip()[-320:]
+        raise RuntimeError(f"Antigravity CLI (agy) 执行失败 (code {proc.returncode})：{err}")
+
+    return {
+        "provider": "antigravity",
+        "model": f"Antigravity CLI{f' · {chosen}' if chosen else ''}",
+        "elapsed_sec": round(time.time() - t0, 2),
+        "data": _extract_json_object(content),
+    }
+
+
+def _call_gemini_or_claude_cli(system_prompt: str, user_prompt: str, cfg: Dict[str, Any], model_override: str, timeout: float) -> Dict[str, Any]:
+    pref = str(cfg.get("cli_tool") or "auto").strip().lower()
+    custom_bin = str(cfg.get("cli_bin") or "").strip()
+    chosen_model = (model_override or str(cfg.get("cli_model") or "")).strip()
+    combined = f"{system_prompt}\n\n---\n\n{user_prompt}\n\n请严格只输出纯 JSON 对象。"
+    t0 = time.time()
+
+    tool_kind = ""
+    bin_path = ""
+    if custom_bin and _find_cli_binary([], custom_bin):
+        bin_path = _find_cli_binary([], custom_bin)
+        bn = Path(bin_path).name.lower()
+        tool_kind = "claude" if "claude" in bn else ("gemini-api" if "gemini-api" in bn else "gemini")
+    else:
+        order = ["gemini-api", "gemini", "claude"] if pref == "auto" else [pref, "gemini-api", "gemini", "claude"]
+        for cand in order:
+            hit = _find_cli_binary([cand, f"{cand}.cmd", f"{cand}.exe"], "")
+            if hit:
+                tool_kind = cand
+                bin_path = hit
+                break
+
+    if not bin_path:
+        raise RuntimeError("未检测到本机 `gemini-api` / `gemini` / `claude` CLI。")
+
+    if tool_kind == "gemini-api":
+        cmd = [bin_path, "generate", "--stream=false"]
+        if chosen_model:
+            cmd.extend(["--model", chosen_model])
+        cmd.append(combined)
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=_build_augmented_env(), timeout=timeout)
+    elif tool_kind == "claude":
+        cmd = [bin_path, "-p", "--output-format", "text"]
+        if chosen_model:
+            cmd.extend(["--model", chosen_model])
+        proc = subprocess.run(cmd, input=combined, capture_output=True, text=True, env=_build_augmented_env(), timeout=timeout)
+    else:
+        cmd = [bin_path, "-p", combined]
+        if chosen_model:
+            cmd.extend(["-m", chosen_model])
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=_build_augmented_env(), timeout=timeout)
+
+    content = (proc.stdout or "").strip()
+    if proc.returncode != 0 and not content:
+        err = (proc.stderr or "").strip()[-320:]
+        raise RuntimeError(f"{tool_kind} CLI 执行失败 (code {proc.returncode})：{err}")
+
+    return {
+        "provider": "gemini_cli",
+        "model": f"{tool_kind}{f' · {chosen_model}' if chosen_model else ''}",
+        "elapsed_sec": round(time.time() - t0, 2),
+        "data": _extract_json_object(content),
+    }
+
+
+def _call_openai_compat_api(system_prompt: str, user_prompt: str, cfg: Dict[str, Any], model_override: str, timeout: float, max_tokens: int) -> Dict[str, Any]:
+    base_url = str(cfg.get("openai_base_url") or "https://api.openai.com/v1").strip().rstrip("/")
+    api_key = str(cfg.get("openai_api_key") or "").strip()
+    model = (model_override or str(cfg.get("openai_model") or "gpt-4o-mini")).strip()
+    if not base_url:
+        raise RuntimeError("请填写 OpenAI 兼容 API 的 Base URL。")
+    if not api_key and not _is_local_url(base_url):
+        raise RuntimeError("请先填写 API Key 再调用云端 API。")
+
+    endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
+    headers: Dict[str, str] = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    payload: Dict[str, Any] = {
+        "model": model,
+        "temperature": 0.35,
+        "max_tokens": max_tokens,
+        "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
     }
 
+    t0 = time.time()
+    bypass = _is_local_url(endpoint)
     try:
-        resp = _ollama_http_json(f"{url}/api/chat", payload=payload, timeout=timeout)
+        resp = _http_json(endpoint, payload=payload, headers=headers, timeout=timeout, bypass_proxy=bypass)
     except urllib.error.HTTPError as exc:
-        if exc.code == 400:
-            payload.pop("think", None)
-            resp = _ollama_http_json(f"{url}/api/chat", payload=payload, timeout=timeout)
+        err_body = exc.read().decode("utf-8", errors="ignore")[:300] if hasattr(exc, "read") else str(exc.reason)
+        # Some OpenAI-compatible providers reject response_format=json_object -> retry once without it
+        if exc.code == 400 and "response_format" in err_body.lower():
+            payload.pop("response_format", None)
+            resp = _http_json(endpoint, payload=payload, headers=headers, timeout=timeout, bypass_proxy=bypass)
         else:
-            raise RuntimeError(f"Ollama 请求失败 (HTTP {exc.code})：{exc.reason}")
+            raise RuntimeError(f"API 请求失败 (HTTP {exc.code})：{err_body}")
     except Exception as exc:
-        raise RuntimeError(f"连接本地 Ollama 失败：{exc}")
+        raise RuntimeError(f"连接 API 失败：{exc}")
 
-    msg = resp.get("message") or {}
-    content = str(msg.get("content") or resp.get("response") or "").strip()
-    if not content and msg.get("thinking"):
-        content = str(msg.get("thinking") or "").strip()
-    done_reason = str(resp.get("done_reason") or "")
-    parsed = _extract_json_object(content, done_reason=done_reason)
+    choices = resp.get("choices") or []
+    msg = (choices[0].get("message") or {}) if choices else {}
+    content = str(msg.get("content") or "").strip()
+    finish_reason = str(choices[0].get("finish_reason") or "") if choices else ""
     return {
-        "model": chosen_model,
+        "provider": "openai_api",
+        "model": f"API · {model}",
         "elapsed_sec": round(time.time() - t0, 2),
-        "data": parsed,
+        "data": _extract_json_object(content, done_reason=finish_reason),
     }
 
 
+def _call_gemini_rest_api(system_prompt: str, user_prompt: str, cfg: Dict[str, Any], model_override: str, timeout: float, max_tokens: int) -> Dict[str, Any]:
+    api_key = str(cfg.get("gemini_api_key") or "").strip()
+    model = (model_override or str(cfg.get("gemini_model") or "gemini-2.5-flash")).strip()
+    if not api_key:
+        raise RuntimeError("请先填写 Google Gemini API Key (AIza...)。")
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model, safe='')}:generateContent?key={urllib.parse.quote(api_key, safe='')}"
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+        "generationConfig": {
+            "temperature": 0.35,
+            "maxOutputTokens": max_tokens,
+            "responseMimeType": "application/json",
+        },
+    }
+    t0 = time.time()
+    try:
+        resp = _http_json(url, payload=payload, timeout=timeout, bypass_proxy=False)
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="ignore")[:300] if hasattr(exc, "read") else str(exc.reason)
+        raise RuntimeError(f"Gemini API 请求失败 (HTTP {exc.code})：{err_body}")
+    except Exception as exc:
+        raise RuntimeError(f"连接 Gemini API 失败：{exc}")
+
+    cands = resp.get("candidates") or []
+    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+    content = "".join(str(p.get("text") or "") for p in parts).strip()
+    finish_reason = str(cands[0].get("finishReason") or "") if cands else ""
+    return {
+        "provider": "gemini_api",
+        "model": f"Gemini · {model}",
+        "elapsed_sec": round(time.time() - t0, 2),
+        "data": _extract_json_object(content, done_reason=finish_reason),
+    }
+
+
+def _call_active_provider_json(
+    system_prompt: str,
+    user_prompt: str,
+    saved_config: Optional[Dict[str, Any]] = None,
+    provider_override: str = "",
+    model_override: str = "",
+    timeout: float = 150.0,
+    num_predict: int = 4096,
+) -> Dict[str, Any]:
+    cfg = merge_ai_config(saved_config)
+    provider = (provider_override or str(cfg.get("provider") or "ollama")).strip().lower()
+
+    if provider == "ollama":
+        return _call_ollama(system_prompt, user_prompt, cfg, model_override, timeout, num_predict)
+    if provider == "codex":
+        return _call_codex_cli(system_prompt, user_prompt, cfg, model_override, timeout)
+    if provider == "antigravity":
+        return _call_antigravity_cli(system_prompt, user_prompt, cfg, model_override, timeout)
+    if provider == "gemini_cli":
+        return _call_gemini_or_claude_cli(system_prompt, user_prompt, cfg, model_override, timeout)
+    if provider == "openai_api":
+        return _call_openai_compat_api(system_prompt, user_prompt, cfg, model_override, timeout, num_predict)
+    if provider == "gemini_api":
+        return _call_gemini_rest_api(system_prompt, user_prompt, cfg, model_override, timeout, num_predict)
+    raise ValueError(f"不支持的 AI 引擎类型：{provider}")
+
+
+def test_ai_connection(saved_config: Optional[Dict[str, Any]] = None, provider_override: str = "", model_override: str = "") -> Dict[str, Any]:
+    """Quick 1-sentence JSON ping to confirm the selected provider & credentials work end-to-end."""
+    res = _call_active_provider_json(
+        system_prompt='你是连接测试助手，只返回 JSON：{"ok": true, "greeting": "DJ USB Studio 连接成功"}',
+        user_prompt="请返回上述测试 JSON。",
+        saved_config=saved_config,
+        provider_override=provider_override,
+        model_override=model_override,
+        timeout=45.0,
+        num_predict=128,
+    )
+    return {
+        "ok": True,
+        "provider": res["provider"],
+        "model": res["model"],
+        "elapsed_sec": res["elapsed_sec"],
+        "greeting": str((res["data"] or {}).get("greeting") or "连接成功"),
+    }
+
+
+# ==========================================
+# Compact Track Formatting & DJ Workflows
+# ==========================================
 def _compact_track_digest(tr: Dict[str, Any], idx: int) -> Dict[str, Any]:
     mp = tr.get("mix_profile") if isinstance(tr.get("mix_profile"), dict) else {}
     tm = mp.get("timbre") if isinstance(mp.get("timbre"), dict) else {}
@@ -268,7 +770,6 @@ def _compact_track_digest(tr: Dict[str, Any], idx: int) -> Dict[str, Any]:
 
 
 def _format_compact_track_table(digests: List[Dict[str, Any]]) -> str:
-    """Ultra-compact 1-line-per-track table (~22 tokens/track) so 40-track sets run fast & cleanly."""
     lines = []
     for d in digests:
         stems_tag = "4S" if d["stems_ready"] else "-"
@@ -296,14 +797,14 @@ def curate_setlist_with_ai(
     target_bpm: Optional[float] = None,
     tolerance_pct: float = 8.0,
     model: str = "",
-    base_url: str = DEFAULT_OLLAMA_URL,
+    provider: str = "",
+    saved_config: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Ask local Ollama AI Music Director to craft a cohesive DJ set order, narrative chapters & transition notes."""
+    """Ask active AI Music Director provider to craft a cohesive DJ set order, chapters & transition notes."""
     playable = [t for t in tracks if t.get("file_path")]
     if len(playable) < 2:
         raise ValueError("当前歌单至少需要 2 首已匹配本地音频的曲目才能执行 AI 音乐总监编排。")
 
-    # Support up to 50 playable tracks cleanly using short integer indices 1..N
     working = playable[:50]
     remainder = playable[50:]
     n_tracks = len(working)
@@ -320,8 +821,6 @@ def curate_setlist_with_ai(
         if target_bpm and float(target_bpm) >= 50.0
         else "允许速度平滑递进，尽量避免相邻两首无过渡的大跨速断崖。"
     )
-
-    # For large sets (>16 tracks), ask for crisp 12-18 char notes so JSON stays compact & fast (<20s)!
     note_len_hint = "10-18字简短精炼" if n_tracks > 16 else "15-30字具体实操"
 
     system_prompt = (
@@ -351,17 +850,17 @@ def curate_setlist_with_ai(
         f"{track_table}"
     )
 
-    res = _call_ollama_json(
+    res = _call_active_provider_json(
         system_prompt,
         user_prompt,
-        model=model,
-        base_url=base_url,
+        saved_config=saved_config,
+        provider_override=provider,
+        model_override=model,
         timeout=150.0,
         num_predict=4096,
     )
     raw = res["data"]
 
-    # Deterministically parse & repair order (supports integer indices OR legacy track IDs)
     raw_order = raw.get("order") if isinstance(raw.get("order"), list) else raw.get("ordered_track_ids")
     if not isinstance(raw_order, list):
         raw_order = []
@@ -392,7 +891,6 @@ def curate_setlist_with_ai(
     unmatched_ids = [str(t["id"]) for t in tracks if not t.get("file_path") and str(t["id"]) not in set(full_order_ids)]
     full_order_ids.extend(unmatched_ids)
 
-    # Align transitions by step index (1-based) or fallback pair matching
     raw_trans = raw.get("transitions") if isinstance(raw.get("transitions"), list) else []
     step_lookup: Dict[int, Dict[str, Any]] = {}
     for pos, item in enumerate(raw_trans, start=1):
@@ -480,6 +978,7 @@ def curate_setlist_with_ai(
 
     return {
         "ok": True,
+        "provider": res["provider"],
         "model": res["model"],
         "elapsed_sec": res["elapsed_sec"],
         "set_title": str(raw.get("set_title") or "AI 定制现场排歌方案").strip(),
@@ -496,9 +995,10 @@ def coach_pair_with_ai(
     track_b: Dict[str, Any],
     mix_plan: Dict[str, Any],
     model: str = "",
-    base_url: str = DEFAULT_OLLAMA_URL,
+    provider: str = "",
+    saved_config: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Ask local Ollama AI DJ Coach for bespoke transition guidance for Deck A -> Deck B."""
+    """Ask active AI DJ Coach provider for bespoke transition guidance for Deck A -> Deck B."""
     dig_a = _compact_track_digest(track_a, 0)
     dig_b = _compact_track_digest(track_b, 1)
     audit = mix_plan.get("smart_mix_audit") or {}
@@ -537,11 +1037,12 @@ def coach_pair_with_ai(
     }
     user_prompt = f"请为以下 A → B 衔接输出专业 DJ 实战指导：\n{json.dumps(context, ensure_ascii=False)}"
 
-    res = _call_ollama_json(
+    res = _call_active_provider_json(
         system_prompt,
         user_prompt,
-        model=model,
-        base_url=base_url,
+        saved_config=saved_config,
+        provider_override=provider,
+        model_override=model,
         timeout=90.0,
         num_predict=1024,
     )
@@ -556,9 +1057,10 @@ def coach_pair_with_ai(
 
     return {
         "ok": True,
+        "provider": res["provider"],
         "model": res["model"],
         "elapsed_sec": res["elapsed_sec"],
-        "headline_zh": str(raw.get("headline_zh") or "本地 AI 混音总监点评").strip(),
+        "headline_zh": str(raw.get("headline_zh") or "AI 混音总监点评").strip(),
         "why_it_works_zh": str(raw.get("why_it_works_zh") or "").strip(),
         "pro_move_zh": str(raw.get("pro_move_zh") or "").strip(),
         "suggested_technique_id": sug_tech,
