@@ -12,8 +12,8 @@
 | 平台 / Platform | 入口 / Download | 核心能力 / Capabilities |
 | :--- | :--- | :--- |
 | **🌐 在线网页版 (Web Edition)** | **[立即在线打开 Live Demo →](https://lililili2587.github.io/dj-usb-studio/)** | 零安装纯浏览器离线运行 · 内置 5 首多风格 Demo（House / EDM / Techno / Darkwave / DnB）· 支持拖入本地音频离线分析 · 7 大风格 26 种真实 DJ 换歌技法 + 上下双轨对拍尺 + 整场 Set 弧线图 · 导出 `rekordbox.xml` 与演出备忘单 |
-| **🍎 macOS 原生桌面版** | **[下载 DJ-USB-Studio-v1.5.0-macOS.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 原生 Swift Cocoa + WebKit 桌面应用（macOS Tahoe Liquid Glass 悬浮顶栏/侧边栏 · 独立 Dock 图标、⌘Q 联动退出）· **STFT-HPSS 人声热区 + 5D 音色指纹 + 滑窗零人声打架接点优化** · 恒定主速度锁拍 + Setlist Doctor 歌单诊断 · Retina 120fps 波形 · 整曲无损改调 · 原生写入 XDJ-RX3 U 盘 |
-| **🪟 Windows 10/11 桌面版** | **[下载 DJ-USB-Studio-v1.5.0-Windows.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 一键静默单入口桌面端（无黑框）· 全套 STFT-HPSS 人声避让与音色连续性算法、恒定主速度锁拍、Setlist Doctor 诊断完善、26 种真实 DJ 混音演示、整曲改调与 XDJ-RX3 U 盘原生导出 |
+| **🍎 macOS 原生桌面版** | **[下载 DJ-USB-Studio-v1.6.0-macOS.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 原生 Swift Cocoa + WebKit 桌面应用（macOS Tahoe Liquid Glass 悬浮顶栏/侧边栏 · 独立 Dock 图标、⌘Q 联动退出）· **本地 Demucs v4 GPU 四分轨 + 实时去人声/纯人声混音** + STFT-HPSS 人声热区与 5D 音色指纹 · 恒定主速度锁拍 + Setlist Doctor · 原生写入 XDJ-RX3 U 盘 |
+| **🪟 Windows 10/11 桌面版** | **[下载 DJ-USB-Studio-v1.6.0-Windows.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 一键静默单入口桌面端（无黑框）· 全套本地 Demucs v4 四分轨（支持 CUDA/CPU）+ STFT-HPSS 人声避让与音色连续性算法、恒定主速度锁拍、Setlist Doctor 诊断完善、26 种真实 DJ 混音演示、整曲改调与 XDJ-RX3 U 盘原生导出 |
 
 ---
 
@@ -26,6 +26,9 @@
   - 全曲自动做谐波/打击乐分离（STFT-HPSS）提取每 4 小节 **人声活性 / 底鼓密度 / 旋律密度 / 频谱亮度** 曲线，双碟与卡片波形顶部直接绘制 **紫色 `VOCAL` 人声热区条**，一眼看清哪段有唱腔、哪段纯器乐可安全长混；
   - 提取 5 维音色指纹自动打标情绪与质感（`明亮通透 / 冷峻暗涌 / 温暖醇厚 / 强劲轰炸 / 颗粒粗糙`）；
   - **双轨滑窗接点优化器**：预听 A→B 时以 4 小节为步长自动搜索 `(A 切出, B 切入)` 最佳组合，避开双轨人声同时叠加（人声打架率降至最低），优先促成「A 人声刚落 → B 切入」的顺滑交接，并在混音教练面板实时汇报人声安全度与音色融洽度。
+- **本地 Demucs v4 四分轨引擎 & 实时去人声 / 纯人声混音（桌面版可选增强，零安装自动优雅降级至 STFT-HPSS）**：
+  - 安装 `pip install demucs` 后即可自动调用 Apple Metal GPU (MPS) 或 NVIDIA CUDA，一键对单曲、当前 A+B 衔接或整张歌单执行 `htdemucs` 真实四分轨（`vocals / drums / bass / other`）；
+  - 用真实分轨能量替换估算人声曲线，并在 Deck A / Deck B 控制区解锁 **「原曲 / 去人声 / 纯人声」** 实时无缝切换，混音教练支持一键 **「🔇 A去人声混」/「🔇 B去人声混」** 实现 0% 人声打架纯净长混。
 - **Pioneer XDJ-RX3 风格上下双轨实时对拍尺（Phase Meter）**：60fps 滚动双轨波形 + 红白 Beatgrid 节拍线 + 中心固定播放头 + 实时 `PHASE LOCKED (±ms)` 锁拍状态灯。
 - **键盘真机打碟控制**：`Space` / `Shift+Space` 播停 A/B、`1–4` / `7–0` 触发 Hot Cue、`B` 瞬切低音（Bass Swap）、`←/→` 轻推横推、`C` 横推居中、`M` 一键预听衔接。
 
@@ -53,14 +56,14 @@
 ## 安装与运行 · Installation
 
 ### macOS（Apple Silicon / Intel）
-1. 下载最新的 `DJ-USB-Studio-v1.5.0-macOS.zip` 并解压到任意长期保留目录（如 `~/DJ-USB-Studio`）。
+1. 下载最新的 `DJ-USB-Studio-v1.6.0-macOS.zip` 并解压到任意长期保留目录（如 `~/DJ-USB-Studio`）。
 2. 双击运行 **`Install-macOS.command`**（首次若提示未验证开发者，右键 → 打开）：
    - 自动创建独立 `.venv` 并安装 Python 依赖；
    - 自动将原生 `DJ USB Studio.app` 安装到 `/Applications` 并启动。
-3. 需本机已安装 Python 3.10+ 与 `ffmpeg`（推荐 `brew install ffmpeg`）。
+3. 需本机已安装 Python 3.10+ 与 `ffmpeg`（推荐 `brew install ffmpeg`）。如需开启本地 GPU **Demucs v4 四分轨与实时去人声混音**，额外执行 `pip install demucs` 即可自动激活。
 
 ### Windows 10 / 11
-1. 下载最新的 `DJ-USB-Studio-v1.5.0-Windows.zip` 并解压到任意目录。
+1. 下载最新的 `DJ-USB-Studio-v1.6.0-Windows.zip` 并解压到任意目录。
 2. 双击运行 **`Install-Windows.bat`**：
    - 自动创建 `.venv`、安装依赖并在桌面生成无黑框单入口快捷方式 **DJ USB Studio**。
 3. 需本机已安装 Python 3.10+ 与 `ffmpeg`（推荐 `winget install Gyan.FFmpeg`）。

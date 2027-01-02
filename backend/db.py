@@ -15,6 +15,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 ARTWORK_CACHE_DIR = DATA_DIR / "artwork"
 TRANSPOSED_AUDIO_DIR = DATA_DIR / "transposed_audio"
+STEMS_CACHE_DIR = DATA_DIR / "stems"
 DB_PATH = DATA_DIR / "library.db"
 
 
@@ -22,6 +23,7 @@ def ensure_data_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     ARTWORK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     TRANSPOSED_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    STEMS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 
 @contextmanager

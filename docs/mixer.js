@@ -412,8 +412,78 @@
         lastRateWriteTs: 0,
         filterVal: 0.0,
         echoVal: 0.0,
-        mixZone: null
+        mixZone: null,
+        stemMode: 'full'
       };
+    }
+
+    _resolveAudioUrl(trackId, stemMode = 'full') {
+      if (typeof global.__DJ_RESOLVE_AUDIO_URL__ === 'function') {
+        return global.__DJ_RESOLVE_AUDIO_URL__(trackId, stemMode);
+      }
+      const st = stemMode && stemMode !== 'full' ? `&stem=${encodeURIComponent(stemMode)}` : '';
+      return `/api/audio/${encodeURIComponent(trackId)}?t=${Date.now()}${st}`;
+    }
+
+    _renderDeckStemUi(key) {
+      const d = this.decks[key];
+      const wrap = document.getElementById(`deck-${key}-stems`);
+      if (!wrap) return;
+      const ready = Boolean(d.track && d.track.stems_ready);
+      const curMode = ready ? (d.stemMode || 'full') : 'full';
+      wrap.classList.toggle('ready', ready);
+      wrap.querySelectorAll('.stem-btn').forEach((btn) => {
+        const m = btn.getAttribute('data-stem') || 'full';
+        btn.classList.toggle('active', m === curMode);
+        btn.classList.toggle('unready', m !== 'full' && !ready);
+        if (m === 'full') {
+          btn.title = '完整原曲音频';
+        } else if (ready) {
+          btn.title = m === 'instrumental'
+            ? '切换为 Demucs 去人声伴奏（零人声打架纯净长混）'
+            : '切换为 Demucs 纯人声 Acapella（叠加到另一轨律动上）';
+        } else {
+          btn.title = '尚未分轨：点击立即为当前曲目运行本机 Demucs 四分轨';
+        }
+      });
+    }
+
+    async setDeckStemMode(key, mode) {
+      const d = this.decks[key];
+      if (!d || !d.track) return false;
+      const targetMode = ['full', 'instrumental', 'vocals'].includes(mode) ? mode : 'full';
+      if (targetMode !== 'full' && !d.track.stems_ready) {
+        if (this.callbacks.onRequestStemSplit) {
+          this.callbacks.onRequestStemSplit(d.track, key, targetMode);
+        }
+        return false;
+      }
+      if (d.stemMode === targetMode && d.audio.src) {
+        this._renderDeckStemUi(key);
+        return true;
+      }
+
+      const wasPlaying = !d.audio.paused;
+      const curSec = Number.isFinite(d.audio.currentTime) ? d.audio.currentTime : 0;
+      const curRate = d.rate || 1.0;
+
+      d.stemMode = targetMode;
+      this._renderDeckStemUi(key);
+      this._renderDeckMeta(key);
+
+      d.audio.pause();
+      d.audio.src = this._resolveAudioUrl(d.track.id, targetMode);
+      d.audio.load();
+
+      await this._seekAndReady(key, curSec, 2800);
+      try {
+        d.audio.playbackRate = curRate;
+        d.appliedAudioRate = curRate;
+      } catch {}
+      if (wasPlaying) {
+        await this._safePlay(key);
+      }
+      return true;
     }
 
     _ensureGraph(key) {
@@ -761,21 +831,20 @@
       return false;
     }
 
-    async loadTrack(key, track, { autoPlay = false, seekSec = 0, preserveMixZone = false } = {}) {
+    async loadTrack(key, track, { autoPlay = false, seekSec = 0, preserveMixZone = false, stemMode = 'full' } = {}) {
       if (!track || !track.file_path) return false;
       this._ensureGraph(key);
       const d = this.decks[key];
       d.track = track;
+      d.stemMode = (stemMode && stemMode !== 'full' && track.stems_ready) ? stemMode : 'full';
       if (!preserveMixZone) d.mixZone = null;
       d.audio.pause();
-      const audioSrc = typeof global.__DJ_RESOLVE_AUDIO_URL__ === 'function'
-        ? global.__DJ_RESOLVE_AUDIO_URL__(track.id)
-        : `/api/audio/${encodeURIComponent(track.id)}?t=${Date.now()}`;
+      const audioSrc = this._resolveAudioUrl(track.id, d.stemMode);
       d.audio.src = audioSrc;
       d.audio.load();
       this._resetDeckFx(key);
       // Kick off non-blocking 120 cols/sec HD detail waveform extraction for crystal-clear zoom/phase rendering
-      this._ensureHdWaveform(track, audioSrc, key);
+      this._ensureHdWaveform(track, this._resolveAudioUrl(track.id, 'full'), key);
 
       await new Promise((resolve) => {
         let doneFlag = false;
@@ -1297,8 +1366,10 @@
       if (titleEl) titleEl.textContent = t ? `${t.artist} - ${t.title}` : '—';
       if (metaEl) {
         const styleTag = t?.edm_style ? ` · ${t.edm_style.toUpperCase()}` : '';
-        metaEl.textContent = t ? `${t.file_name || ''} · ${t.sample_rate || 44100}Hz / ${t.sample_depth || 16}bit${styleTag}` : '就绪 · 等待载入整曲';
+        const stemTag = d.stemMode === 'instrumental' ? ' · 🔇 去人声伴奏' : (d.stemMode === 'vocals' ? ' · 🎤 纯人声' : (t?.stems_ready ? ' · 4-STEM就绪' : ''));
+        metaEl.textContent = t ? `${t.file_name || ''} · ${t.sample_rate || 44100}Hz / ${t.sample_depth || 16}bit${styleTag}${stemTag}` : '就绪 · 等待载入整曲';
       }
+      this._renderDeckStemUi(key);
       if (platterEl) {
         if (t && t.artwork_file) {
           const artSrc = t.artwork_file.startsWith('http') ? t.artwork_file : `/api/artwork/${encodeURIComponent(t.artwork_file)}`;
@@ -1396,6 +1467,16 @@
           playBtn.addEventListener('click', (e) => {
             e.preventDefault();
             this.togglePlay(key);
+          });
+        }
+        const stemsWrap = document.getElementById(`deck-${key}-stems`);
+        if (stemsWrap) {
+          stemsWrap.querySelectorAll('.stem-btn').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+              e.preventDefault();
+              const mode = btn.getAttribute('data-stem') || 'full';
+              this.setDeckStemMode(key, mode);
+            });
           });
         }
         if (backBtn) {

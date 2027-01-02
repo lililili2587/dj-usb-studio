@@ -23,8 +23,8 @@
 | 版本 | 适合场景 | 获取与启动方式 |
 | :--- | :--- | :--- |
 | **🌐 在线网页版** | 零安装体验、随时演示排歌与 26 种换歌技巧 | 直接打开 [在线网页版](https://lililili2587.github.io/dj-usb-studio/)。自带 5 首多风格合成 Demo（含 Darkwave），也支持拖入本地音频浏览器离线分析（零上传），可导出 `rekordbox.xml` 与演出备忘单。 |
-| **🍎 macOS 原生版** | Mac 日常排歌、恒速锁拍、人声避让与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.5.0-macOS.zip` → 解压到固定目录 → 双击 **`Install-macOS.command`**（首次若提示未验证开发者，右键点「打开」）。安装后自动出现在「应用程序」与 Dock。 |
-| **🪟 Windows 版** | Win10/11 日常排歌、恒速锁拍、人声避让与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.5.0-Windows.zip` → 解压 → 双击 **`Install-Windows.bat`**，自动创建桌面无黑框单入口快捷方式 **DJ USB Studio**。 |
+| **🍎 macOS 原生版** | Mac 日常排歌、恒速锁拍、Demucs 四分轨与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.6.0-macOS.zip` → 解压到固定目录 → 双击 **`Install-macOS.command`**（首次若提示未验证开发者，右键点「打开」）。安装后自动出现在「应用程序」与 Dock。 |
+| **🪟 Windows 版** | Win10/11 日常排歌、恒速锁拍、Demucs 四分轨与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.6.0-Windows.zip` → 解压 → 双击 **`Install-Windows.bat`**，自动创建桌面无黑框单入口快捷方式 **DJ USB Studio**。 |
 
 > **桌面版环境前提**：需本机已安装 **Python 3.10+** 与 **FFmpeg**（Mac 执行 `brew install ffmpeg`，Windows 执行 `winget install Gyan.FFmpeg`）。
 
@@ -45,7 +45,7 @@
 ### 第 2 步：看懂工作台界面
 整个窗口分为上下两个固定区域：
 - **上半区（硬件级双碟混音台）**：
-  - **左右 Deck A / B**：旋转唱盘（带封面）、等宽 LCD 仪表盘（实时 BPM / Camelot 调性 / 时间）、纯黑液晶三频波形屏（橙色竖线 `D1/D2` 为 Drop 锚点，彩色条带为乐句结构，点击任意乐句直接跳转）、播放与 Hot Cue `A–D` 打击垫、`LOW / MID / HI / FLT` 调音条、`TEMPO` 推钮（带百分比与对速状态灯）。
+  - **左右 Deck A / B**：旋转唱盘（带封面）、等宽 LCD 仪表盘（实时 BPM / Camelot 调性 / 时间）、纯黑液晶三频波形屏（顶部紫色 `VOCAL` 人声热区带、橙色竖线 `D1/D2` Drop 锚点、彩色乐句条）、播放与 Hot Cue `A–D` 打击垫、**实时分轨切换器（`原曲 / 去人声 / 纯人声`）**、`LOW / MID / HI / FLT` 调音条、`TEMPO` 推钮（带百分比与对速状态灯）。
   - **中央 MIXER**：两根独立竖向通道推子 **CH1 / CH2**（配实时电平条）、横推（默认居中 `CENTER (竖推)`，与真机 DJM 居中双满通道逻辑一致）、**「26种技法」** 抽屉按钮、**「预听 A→B」** 与 **「整单连播」**。
 - **下半区（独立滚动排歌区）**：
   - **左侧边栏**：歌单（Crates）管理、**Camelot 调性轮盘**（点击任意扇区可筛选与之和谐的曲目）、已关联本地目录。

@@ -40,6 +40,12 @@ from .audio_dsp import (
 from .dj_mix_engine import MIX_TECHNIQUES, build_mix_plan, get_techniques_by_style
 from .metadata_enricher import enrich_track_metadata, needs_enrichment
 from .setlist_doctor import diagnose_setlist, parse_m3u_playlist, parse_rekordbox_xml
+from .stem_engine import (
+    get_stem_engine_status,
+    get_track_stem_paths,
+    separate_track_stems,
+    track_has_stems,
+)
 from .db import (
     ARTWORK_CACHE_DIR,
     DATA_DIR,
@@ -195,6 +201,8 @@ def _enrich_track_for_ui(t: Dict[str, Any]) -> Dict[str, Any]:
         t["drop_profile"] = eff_dp
     if not (isinstance(t.get("mix_profile"), dict) and t["mix_profile"].get("bars")):
         t["mix_profile"] = infer_mix_profile_from_track(t)
+    t["stems_ready"] = track_has_stems(str(t.get("id") or ""))
+    t["stem_source"] = str((t.get("mix_profile") or {}).get("source") or "inferred")
     return t
 
 
@@ -213,6 +221,7 @@ def api_state(playlist_id: str = "default") -> Dict[str, Any]:
         "edm_styles": list(EDM_STYLE_CATALOG.values()),
         "mix_techniques": list(MIX_TECHNIQUES.values()),
         "techniques_by_style": get_techniques_by_style(),
+        "stem_engine": get_stem_engine_status(),
     }
 
 
@@ -366,6 +375,8 @@ def api_build_mix_plan(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     tr_b = get_track(id_b)
     if not tr_a or not tr_b:
         raise HTTPException(404, "Deck A 或 Deck B 曲目不存在")
+    tr_a = _enrich_track_for_ui(tr_a)
+    tr_b = _enrich_track_for_ui(tr_b)
     style = str(payload.get("style") or "auto").strip()
     technique = str(payload.get("technique") or "auto").strip()
     tb_raw = payload.get("target_bpm")
@@ -1311,6 +1322,104 @@ def api_start_analyze(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
 
 
 # ==========================================
+# Plan B: Local Demucs v4 (htdemucs) 4-Stem Engine API
+# ==========================================
+@app.get("/api/stems/status")
+def api_stems_status() -> Dict[str, Any]:
+    return {"ok": True, **get_stem_engine_status()}
+
+
+@app.post("/api/stems/separate")
+def api_start_stem_separation(payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
+    """Run local Demucs v4 4-stem separation for selected track_ids or an entire playlist."""
+    status = get_stem_engine_status()
+    if not status["available"]:
+        raise HTTPException(
+            400,
+            f"本地未安装 Demucs 分轨引擎（缺少 {', '.join(status['missing'])}）。请在终端执行：{status['install_hint']}",
+        )
+
+    track_ids = (payload or {}).get("track_ids") or []
+    playlist_id = (payload or {}).get("playlist_id")
+    force = bool((payload or {}).get("force", False))
+
+    if track_ids:
+        raw_targets = [get_track(str(tid)) for tid in track_ids]
+        targets = [
+            t
+            for t in raw_targets
+            if t
+            and t.get("file_path")
+            and Path(t["file_path"]).is_file()
+            and (
+                force
+                or not track_has_stems(t["id"])
+                or (t.get("mix_profile") or {}).get("source") != "demucs"
+            )
+        ]
+    else:
+        targets = [
+            t
+            for t in list_tracks(playlist_id or "all")
+            if t.get("file_path")
+            and Path(t["file_path"]).is_file()
+            and (
+                force
+                or not track_has_stems(t["id"])
+                or (t.get("mix_profile") or {}).get("source") != "demucs"
+            )
+        ]
+
+    job_id = f"stems-{uuid.uuid4().hex[:10]}"
+    JOBS[job_id] = {
+        "id": job_id,
+        "type": "stems",
+        "status": "running",
+        "current": 0,
+        "total": len(targets),
+        "device": status["device"],
+        "device_label": status["device_label"],
+        "message": f"正在准备 Demucs 四分轨（{status['device_label']}）…",
+        "errors": [],
+    }
+
+    if not targets:
+        JOBS[job_id]["status"] = "done"
+        JOBS[job_id]["message"] = "所选曲目均已完成 Demucs 四分轨分离，可直接开启「去人声 / 纯人声」混音。"
+        return {"ok": True, "job_id": job_id, "total": 0}
+
+    def _run() -> None:
+        done_cnt = 0
+        try:
+            for idx, tr in enumerate(targets, start=1):
+                JOBS[job_id]["current"] = idx
+                label = f"{tr.get('artist') or ''} - {tr.get('title') or tr.get('file_name') or ''}".strip(" -")
+
+                def _cb(stage_msg: str) -> None:
+                    JOBS[job_id]["message"] = f"[{idx}/{len(targets)}] {label} · {stage_msg}"
+
+                _cb("启动 Demucs 分轨…")
+                try:
+                    res = separate_track_stems(tr, save_audio=True, progress_cb=_cb)
+                    upsert_track({"id": tr["id"], "mix_profile": res["mix_profile"]})
+                    done_cnt += 1
+                except Exception as exc:
+                    JOBS[job_id]["errors"].append(f"{tr.get('title')}: {exc}")
+
+            JOBS[job_id]["status"] = "done"
+            JOBS[job_id]["message"] = (
+                f"Demucs 四分轨完成（{done_cnt}/{len(targets)} 首 · {status['device_label']}），"
+                "已升级真声源人声热区并解锁「去人声 / 纯人声」实时混音！"
+            )
+        except Exception as exc:
+            JOBS[job_id]["status"] = "error"
+            JOBS[job_id]["message"] = f"分轨失败：{exc}"
+
+    threading.Thread(target=_run, daemon=True).start()
+    return {"ok": True, "job_id": job_id, "total": len(targets), "device": status["device"]}
+
+
+# ==========================================
 # Online Artwork & Metadata Auto-Enrichment API
 # ==========================================
 @app.post("/api/tracks/{track_id}/enrich")
@@ -1460,12 +1569,18 @@ def api_job_status(job_id: str) -> Dict[str, Any]:
 # Full-Track Audio Streaming (HTTP Range Support) & Artwork
 # ==========================================
 @app.get("/api/audio/{track_id}")
-def api_stream_audio(track_id: str, request: Request):
+def api_stream_audio(track_id: str, request: Request, stem: str = "full"):
     tr = get_track(track_id)
     if not tr or not tr.get("file_path") or not Path(tr["file_path"]).is_file():
         raise HTTPException(404, "Local audio file not found")
 
+    stem_clean = str(stem or "full").strip().lower()
     file_path = Path(tr["file_path"])
+    if stem_clean in ("instrumental", "vocals"):
+        stem_path = get_track_stem_paths(track_id).get(stem_clean)
+        if stem_path and stem_path.is_file():
+            file_path = stem_path
+
     file_size = file_path.stat().st_size
     mime_type, _ = mimetypes.guess_type(str(file_path))
     if not mime_type:

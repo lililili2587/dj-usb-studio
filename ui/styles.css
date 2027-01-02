@@ -2847,6 +2847,113 @@ input, textarea, select {
 }
 .toast.visible { opacity: 1; transform: translateY(0) scale(1); }
 
+/* Plan B: Real-Time Demucs 4-Stem Controls & Badges */
+.deck-stem-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--segment-track);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.deck-stem-group.ready {
+  border-color: rgba(191, 90, 242, 0.34);
+  background: rgba(191, 90, 242, 0.1);
+}
+
+.stem-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--label-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.stem-btn:hover {
+  color: var(--label);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.stem-btn.unready {
+  color: var(--label-3);
+  border: 0.5px dashed rgba(235, 235, 245, 0.16);
+}
+
+.stem-btn.active {
+  background: var(--segment-selected);
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.36);
+}
+
+.deck-stem-group.ready .stem-btn[data-stem="instrumental"].active {
+  background: linear-gradient(180deg, #00c4ad 0%, #009c89 100%);
+  color: #031f1b;
+}
+
+.deck-stem-group.ready .stem-btn[data-stem="vocals"].active {
+  background: linear-gradient(180deg, #bf5af2 0%, #9b3fd1 100%);
+  color: #ffffff;
+}
+
+.pill.stem-ready-pill {
+  background: rgba(191, 90, 242, 0.16);
+  color: #e4b5ff;
+  border-color: rgba(191, 90, 242, 0.38);
+  font-weight: 700;
+}
+
+.btn.stem-batch-btn {
+  border-color: rgba(191, 90, 242, 0.35);
+  color: #e4b5ff;
+}
+
+.btn.stem-batch-btn:hover {
+  background: rgba(191, 90, 242, 0.16);
+  border-color: rgba(191, 90, 242, 0.55);
+}
+
+.coach-stem-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 0.5px solid rgba(191, 90, 242, 0.45);
+  background: rgba(191, 90, 242, 0.16);
+  color: #edd0ff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast), transform var(--dur-fast);
+}
+
+.coach-stem-action:hover {
+  background: rgba(191, 90, 242, 0.28);
+}
+
+.coach-stem-action.highlight {
+  background: linear-gradient(180deg, rgba(0, 218, 195, 0.26) 0%, rgba(0, 170, 152, 0.22) 100%);
+  border-color: rgba(0, 218, 195, 0.55);
+  color: #a7ffef;
+}
+
+.act-btn.stem-done {
+  border-color: rgba(191, 90, 242, 0.38);
+  color: #e4b5ff;
+}
+
 /* Apple HIG Accessibility: Increased Contrast & Reduced Motion */
 @media (prefers-contrast: more) {
   :root {

@@ -1616,8 +1616,32 @@
         music_folders: [],
         edm_styles: EDM_STYLES,
         mix_techniques: Object.values(MIX_TECHNIQUES),
-        techniques_by_style: getTechniquesByStyle()
+        techniques_by_style: getTechniquesByStyle(),
+        stem_engine: {
+          available: false,
+          device: 'web',
+          device_label: '网页版（使用 HPSS 人声热区）',
+          model: 'htdemucs',
+          missing: ['desktop'],
+          install_hint: '下载 macOS / Windows 本地桌面版即可启用本地 GPU Demucs 四分轨'
+        }
       });
+    }
+
+    if (path === '/api/stems/status') {
+      return jsonResp({
+        ok: true,
+        available: false,
+        device: 'web',
+        device_label: '网页版（使用 HPSS 人声热区）',
+        install_hint: '下载本地桌面版即可启用本机 GPU Demucs 四分轨'
+      });
+    }
+
+    if (path === '/api/stems/separate' && method === 'POST') {
+      return jsonResp({
+        detail: 'Demucs GPU 四分轨仅在本地桌面版运行（网页版已自动内置 STFT 人声热区与滑窗防人声打架优化）。'
+      }, 400);
     }
 
     if (path === '/api/mix/plan' && method === 'POST') {

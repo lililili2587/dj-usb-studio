@@ -115,6 +115,11 @@
             <button class="cue-pad" data-deck="a" data-slot="3" type="button">C</button>
             <button class="cue-pad" data-deck="a" data-slot="4" type="button">D</button>
           </div>
+          <div class="deck-stem-group" id="deck-a-stems" title="Demucs 实时分轨混音：原曲 / 去人声伴奏 / 纯人声">
+            <button class="stem-btn active" data-deck="a" data-stem="full" type="button">原曲</button>
+            <button class="stem-btn" data-deck="a" data-stem="instrumental" type="button">去人声</button>
+            <button class="stem-btn" data-deck="a" data-stem="vocals" type="button">纯人声</button>
+          </div>
         </div>
 
         <div class="deck-eq-pitch">
@@ -229,6 +234,11 @@
             <button class="cue-pad" data-deck="b" data-slot="3" type="button">C</button>
             <button class="cue-pad" data-deck="b" data-slot="4" type="button">D</button>
           </div>
+          <div class="deck-stem-group" id="deck-b-stems" title="Demucs 实时分轨混音：原曲 / 去人声伴奏 / 纯人声">
+            <button class="stem-btn active" data-deck="b" data-stem="full" type="button">原曲</button>
+            <button class="stem-btn" data-deck="b" data-stem="instrumental" type="button">去人声</button>
+            <button class="stem-btn" data-deck="b" data-stem="vocals" type="button">纯人声</button>
+          </div>
         </div>
 
         <div class="deck-eq-pitch">
@@ -335,6 +345,11 @@
           <button class="btn sm" id="btn-enrich-all" type="button" title="自动联网为缺封面/缺专辑的 WAV 或音频匹配高清封面、专辑、流派与年份">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
             <span data-i18n="enrichCovers">补全封面</span>
+          </button>
+
+          <button class="btn sm stem-batch-btn" id="btn-stems-batch" type="button" title="使用本机 Demucs v4 GPU 四分轨分离当前歌单：升级真声源人声热区并解锁实时「去人声 / 纯人声」混音">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+            <span>Demucs 分轨</span>
           </button>
 
           <button class="btn sm doctor-btn" id="btn-harmony-audit" type="button" title="深度体检当前歌单的调性碰撞、BPM断崖、倍速误差、能量曲线与RX3隐患，并支持一键完善">

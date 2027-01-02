@@ -1435,7 +1435,7 @@ def build_mix_plan(
     if mix_start_a_ms > max_start_a:
         mix_start_a_ms, bar_a = _snap_ms_to_bar(max_start_a, first_a_ms, bar_ms_a, dur_a_ms)
 
-    # Plan A: Run Sliding-Window Dual-Track Vocal-Clash & Timbre Mix-Zone Optimizer!
+    # Plan A/B: Run Sliding-Window Dual-Track Vocal-Clash & Timbre Mix-Zone Optimizer!
     smart_mix_audit = _optimize_mix_window(
         track_a,
         track_b,
@@ -1452,6 +1452,19 @@ def build_mix_plan(
         cue_in_b_ms,
         bar_a,
         bar_b,
+    )
+    src_a = str((track_a.get("mix_profile") or {}).get("source") or "inferred")
+    src_b = str((track_b.get("mix_profile") or {}).get("source") or "inferred")
+    stems_a = bool(track_a.get("stems_ready"))
+    stems_b = bool(track_b.get("stems_ready"))
+    smart_mix_audit["source_a"] = src_a
+    smart_mix_audit["source_b"] = src_b
+    smart_mix_audit["demucs_verified"] = (src_a == "demucs" or src_b == "demucs")
+    smart_mix_audit["stems_ready_a"] = stems_a
+    smart_mix_audit["stems_ready_b"] = stems_b
+    smart_mix_audit["vocal_mute_suggestion"] = (
+        "a" if (smart_mix_audit["vocal_clash_pct"] >= 18 and stems_a)
+        else ("b" if (smart_mix_audit["vocal_clash_pct"] >= 18 and stems_b) else "")
     )
     if smart_mix_audit["shifted"]:
         mix_start_a_ms = smart_mix_audit["mix_start_a_ms"]

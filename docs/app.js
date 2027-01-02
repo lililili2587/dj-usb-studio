@@ -26,7 +26,8 @@
     targetBpmLocked: true,
     targetBpm: 0,
     targetBpmUserPinned: false,
-    targetBpmTolerance: 8
+    targetBpmTolerance: 8,
+    stemEngine: { available: false, device: 'none', device_label: '', install_hint: '' }
   };
 
   const STYLE_META_MAP = {
@@ -985,14 +986,63 @@
       const timbrePill = audit
         ? `<span class="coach-anchor-pill">🎨 <strong>音色：</strong>${escapeHtml(audit.mood_a || '')}→${escapeHtml(audit.mood_b || '')} (${audit.timbre_similarity_pct ?? 85}%)</span>`
         : '';
+      const srcBadge = audit?.demucs_verified
+        ? `<span class="coach-anchor-pill vocal-ok">🎙️ <strong>Demucs 真四分轨</strong></span>`
+        : '';
+      const needPairSplit = audit && state.stemEngine?.available && (!audit.stems_ready_a || !audit.stems_ready_b);
+      const splitPairBtn = needPairSplit
+        ? `<button class="coach-stem-action" id="btn-coach-demucs-pair" type="button" title="用本机 GPU 对当前 A+B 两首歌做 Demucs 四分轨，升级人声精准度并解锁去人声混音">🎛️ Demucs 精测 A+B</button>`
+        : '';
+      const clashHigh = (audit?.vocal_clash_pct || 0) >= 18;
+      const muteABtn = audit?.stems_ready_a
+        ? `<button class="coach-stem-action ${clashHigh ? 'highlight' : ''}" id="btn-coach-mute-a" type="button" title="切换 Deck A 为去人声伴奏并立即重演衔接">${mixer.decks.a.stemMode === 'instrumental' ? '🔊 A恢复原曲' : '🔇 A去人声混'}</button>`
+        : '';
+      const muteBBtn = audit?.stems_ready_b
+        ? `<button class="coach-stem-action ${clashHigh && !audit.stems_ready_a ? 'highlight' : ''}" id="btn-coach-mute-b" type="button" title="切换 Deck B 为去人声伴奏并立即重演衔接">${mixer.decks.b.stemMode === 'instrumental' ? '🔊 B恢复原曲' : '🔇 B去人声混'}</button>`
+        : '';
       const summaryTxt = audit?.summary_zh ? audit.summary_zh : (plan.reason_zh || '');
       anchorsEl.innerHTML = `
         <span class="coach-anchor-pill">🅰 <strong>A 切出：</strong>${escapeHtml(dA.anchor_label || 'Outro')} · Bar ${dA.start_bar || 1} (${formatTime((dA.mix_start_ms || 0) / 1000)})${dropATxt}</span>
         <span class="coach-anchor-pill">🅱 <strong>B 切入：</strong>${escapeHtml(dB.anchor_label || 'Intro')} · Bar ${dB.start_bar || 1} (${formatTime((dB.cue_in_ms || 0) / 1000)})${dropBTxt}</span>
         ${vocalPill}
         ${timbrePill}
+        ${srcBadge}
+        ${splitPairBtn}
+        ${muteABtn}
+        ${muteBBtn}
         <span style="color:var(--label-2);">💡 ${escapeHtml(summaryTxt)}</span>
       `;
+      document.getElementById('btn-coach-demucs-pair')?.addEventListener('click', () => {
+        const ids = [dA.track_id, dB.track_id].filter(Boolean);
+        runDemucsStemJob({
+          trackIds: ids,
+          onAfter: async () => {
+            const freshA = state.tracks.find((x) => x.id === dA.track_id) || mixer.decks.a.track;
+            const freshB = state.tracks.find((x) => x.id === dB.track_id) || mixer.decks.b.track;
+            if (freshA && freshB) {
+              try {
+                await mixer.auditionPairTransition(freshA, freshB, { technique: plan.active_technique || 'auto' });
+              } catch {}
+            }
+          }
+        });
+      });
+      document.getElementById('btn-coach-mute-a')?.addEventListener('click', async () => {
+        const nextMode = mixer.decks.a.stemMode === 'instrumental' ? 'full' : 'instrumental';
+        await mixer.setDeckStemMode('a', nextMode);
+        showToast(nextMode === 'instrumental' ? '🔇 Deck A 已切换为 Demucs 去人声伴奏，正在重演…' : '🔊 Deck A 已恢复原曲，正在重演…');
+        if (mixer.decks.a.track && mixer.decks.b.track) {
+          await mixer.auditionPairTransition(mixer.decks.a.track, mixer.decks.b.track, { technique: plan.active_technique || 'auto' });
+        }
+      });
+      document.getElementById('btn-coach-mute-b')?.addEventListener('click', async () => {
+        const nextMode = mixer.decks.b.stemMode === 'instrumental' ? 'full' : 'instrumental';
+        await mixer.setDeckStemMode('b', nextMode);
+        showToast(nextMode === 'instrumental' ? '🔇 Deck B 已切换为 Demucs 去人声伴奏，正在重演…' : '🔊 Deck B 已恢复原曲，正在重演…');
+        if (mixer.decks.a.track && mixer.decks.b.track) {
+          await mixer.auditionPairTransition(mixer.decks.a.track, mixer.decks.b.track, { technique: plan.active_technique || 'auto' });
+        }
+      });
     }
 
     if (stepsEl) {
@@ -1058,12 +1108,71 @@
     }
   }
 
+  function syncLoadedDeckTracks() {
+    ['a', 'b'].forEach((k) => {
+      const cur = mixer.decks[k]?.track;
+      if (!cur) return;
+      const fresh = state.tracks.find((x) => x.id === cur.id);
+      if (fresh) {
+        mixer.decks[k].track = fresh;
+        mixer._renderDeckFull(k);
+      }
+    });
+  }
+
+  async function runDemucsStemJob({ trackIds = null, playlistId = null, force = false, onAfter = null } = {}) {
+    if (!state.stemEngine?.available) {
+      const hint = state.stemEngine?.install_hint || 'pip install demucs';
+      showToast(`🎛️ 当前环境未启用 Demucs GPU 分轨（${hint}）`, 4400);
+      return;
+    }
+    try {
+      const payload = { force };
+      if (Array.isArray(trackIds) && trackIds.length > 0) payload.track_ids = trackIds;
+      else payload.playlist_id = playlistId || state.activePlaylistId;
+
+      const res = await api('/api/stems/separate', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      if (!res.total) {
+        showToast('所选曲目均已完成 Demucs 四分轨，可直接在 Deck 上点击「去人声 / 纯人声」切换！', 3400);
+        if (onAfter) await onAfter({ status: 'done', total: 0 });
+        return;
+      }
+      showToast(`🎛️ 已启动本机 Demucs 四分轨（${state.stemEngine.device_label}，共 ${res.total} 首）…`, 3200);
+      pollJob(res.job_id, async (job) => {
+        await refreshState();
+        syncLoadedDeckTracks();
+        showToast(job.message || '✅ Demucs 四分轨分离完成！', 4200);
+        if (onAfter) await onAfter(job);
+      });
+    } catch (err) {
+      showToast(`Demucs 分轨启动失败：${err.message}`, 4200);
+    }
+  }
+
   const mixer = new DjMixer({
     onDeckChange: () => renderTrackGrid(),
     onMixPlanChange: (plan) => renderMixCoach(plan),
     onMixProgress: (prog) => updateMixCoachProgress(prog),
     getSelectedTechnique: () => state.selectedTechnique || 'auto',
     getTargetBpm: () => (state.targetBpmLocked && state.targetBpm >= 50 ? state.targetBpm : null),
+    onRequestStemSplit: (track, deckKey, targetMode) => {
+      if (!state.stemEngine?.available) {
+        showToast(`🎛️ ${state.stemEngine?.install_hint || '本地未安装 Demucs（pip install demucs）'}`, 4200);
+        return;
+      }
+      runDemucsStemJob({
+        trackIds: [track.id],
+        onAfter: async () => {
+          const fresh = state.tracks.find((x) => x.id === track.id);
+          if (fresh && fresh.stems_ready && mixer.decks[deckKey]?.track?.id === track.id) {
+            await mixer.setDeckStemMode(deckKey, targetMode);
+          }
+        }
+      });
+    },
     onCuesUpdated: async (trackId, cues) => {
       try {
         await api(`/api/tracks/${encodeURIComponent(trackId)}`, {
@@ -1110,6 +1219,13 @@
     state.edmStyles = data.edm_styles || [];
     state.mixTechniques = data.mix_techniques || [];
     state.techniquesByStyle = data.techniques_by_style || {};
+    state.stemEngine = data.stem_engine || state.stemEngine;
+    const stemBatchBtn = document.getElementById('btn-stems-batch');
+    if (stemBatchBtn) {
+      stemBatchBtn.title = state.stemEngine?.available
+        ? `使用本机 Demucs v4 (${state.stemEngine.device_label}) 批量四分轨当前歌单：升级真声源人声热区并解锁实时「去人声 / 纯人声」混音`
+        : `${state.stemEngine?.install_hint || '本地未安装 Demucs（pip install demucs）'}`;
+    }
     if (state.activePlaylistId !== 'all' && !state.playlists.some((p) => p.id === state.activePlaylistId)) {
       state.activePlaylistId = 'default';
     }
@@ -1384,6 +1500,7 @@
                 return `<span class="pill style-pill" data-cycle-style="${escapeHtml(t.id)}" title="电音风格：${escapeHtml(sm.name)}（点击切换风格，自动匹配专属 DJ 技法）">${escapeHtml(sm.short)}</span>`;
               })() : ''}
               ${hasFile && t.mix_profile && t.mix_profile.timbre && t.mix_profile.timbre.mood_tag ? `<span class="pill timbre-pill" title="声学音色指纹：明亮度 ${Math.round((t.mix_profile.timbre.brightness || 0) * 100)}% · 温暖度 ${Math.round((t.mix_profile.timbre.warmth || 0) * 100)}% · 人声占比 ${Math.round((t.mix_profile.timbre.vocal_ratio || 0) * 100)}%${t.mix_profile.first_vocal_bar ? `（约 Bar ${t.mix_profile.first_vocal_bar} 起人声）` : '（纯器乐/极少人声）'}">${escapeHtml(t.mix_profile.timbre.mood_tag)}${(t.mix_profile.timbre.vocal_ratio || 0) >= 0.42 ? ' · 🎤' : ''}</span>` : ''}
+              ${hasFile && (t.stems_ready || t.stem_source === 'demucs') ? `<span class="pill stem-ready-pill" title="已完成本地 Demucs v4 真四分轨（人声/鼓/贝斯/旋律），支持 Deck 一键去人声/纯人声混音">4-STEM</span>` : ''}
               ${hasFile && t.drop_profile && t.drop_profile.drop_count > 0 ? `<span class="pill drop-pill" title="检测到 ${t.drop_profile.drop_count} 个 Drop，主 Drop 位于 ${formatTime((t.drop_profile.main_drop_ms || 0) / 1000)}（冲击度 ${Math.round((t.drop_profile.drop_impact || 0) * 100)}%）">Drop ${formatTime((t.drop_profile.main_drop_ms || 0) / 1000)}</span>` : ''}
               ${Number(t.transpose_semitones) ? `<span class="pill shifted" title="已从原调 ${escapeHtml(t.original_camelot || '--')} 转调">${Number(t.transpose_semitones) > 0 ? `+${t.transpose_semitones}` : t.transpose_semitones}st${t.original_camelot ? ` (${escapeHtml(t.original_camelot)}→${escapeHtml(t.camelot)})` : ''}</span>` : ''}
               ${t.energy ? `<span class="pill energy">E${t.energy}</span>` : ''}
@@ -1406,6 +1523,7 @@
                 ${!hasFile && t.source_url ? `<a class="act-btn" href="${escapeHtml(t.source_url)}" target="_blank" rel="noopener" style="text-decoration:none;" title="打开原试听/购买页面">原链接</a>` : ''}
               </div>
               <div class="act-group-right">
+                ${hasFile ? `<button class="act-btn ${t.stems_ready ? 'stem-done' : ''}" data-split-stems="${escapeHtml(t.id)}" type="button" title="${t.stems_ready ? '已完成 Demucs 四分轨（点击载入 Deck A 并切换去人声试听）' : '使用本机 Demucs GPU 对此曲做真四分轨分离，解锁实时去人声/纯人声'}">${t.stems_ready ? '4轨✓' : '分轨'}</button>` : ''}
                 ${hasFile ? `<button class="act-btn" data-enrich-track="${escapeHtml(t.id)}" type="button" title="联网匹配高清封面、专辑、流派与发行年份">${t.artwork_file ? '配图' : '补封面'}</button>` : ''}
                 ${hasFile ? `<button class="act-btn" data-open-grid="${escapeHtml(t.id)}" type="button" title="Beatgrid 与乐段对齐">网格</button>` : ''}
                 ${hasFile ? `<button class="act-btn" data-open-tp="${escapeHtml(t.id)}" type="button" title="整曲改调">${Number(t.transpose_semitones) ? `${Number(t.transpose_semitones) > 0 ? `+${t.transpose_semitones}` : t.transpose_semitones}st` : '改调'}</button>` : ''}
@@ -1520,6 +1638,19 @@
         } finally {
           btn.disabled = false;
         }
+      });
+    });
+    grid.querySelectorAll('[data-split-stems]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tid = btn.getAttribute('data-split-stems');
+        const tr = state.tracks.find((x) => x.id === tid);
+        if (!tr) return;
+        if (tr.stems_ready) {
+          await mixer.loadTrack('a', tr, { autoPlay: true, stemMode: 'instrumental' });
+          showToast(`🔇 已载入「${tr.title}」Demucs 去人声伴奏到 Deck A！`);
+          return;
+        }
+        runDemucsStemJob({ trackIds: [tid] });
       });
     });
     grid.querySelectorAll('[data-enrich-track]').forEach((btn) => {
@@ -1846,6 +1977,10 @@
     } catch (e) {
       showToast(`批量补全失败：${e.message}`);
     }
+  });
+
+  document.getElementById('btn-stems-batch')?.addEventListener('click', () => {
+    runDemucsStemJob({ playlistId: state.activePlaylistId, force: false });
   });
 
   function syncTargetBpmUi() {
