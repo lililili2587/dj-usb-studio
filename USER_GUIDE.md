@@ -11,8 +11,8 @@
 准备一场 DJ Set 时，常见痛点是：**选歌、排顺序、试衔接、改调、修网格、导 U 盘**割裂在多个软件里，而且普通播放器的淡入淡出完全听不出真机混音的手感。
 
 **DJ USB Studio** 把整条工作流收口进一个轻量级黑曜石桌面工作台：
-1. **整曲深度分析**：自动识别 68–198 BPM（防倍速/半速误差，支持卡片一键 `÷2 / ×2`）、Bar 1.1 重拍、Rekordbox 乐句结构（`Intro / Build / Drop / Break / Outro`）、Drop 爆发位置、Camelot 调性、三频段波形与 **7 大电音/暗潮风格**。
-2. **像真实 DJ 一样预演衔接**：按真实 Pioneer DJM 通道拓扑模拟 **CH1 / CH2 双竖推音量、传统 Tempo 推钮对速/双盘同步推速、3 段 EQ、Color FX 低通/高通滤波器、3/4 拍 Echo Out**，配备 **Pioneer 风格上下双轨实时对拍尺（Phase Meter）**，内置 **7 大风格 × 26 种换歌技巧**，边听边看推钮动作与上机口诀。
+1. **整曲深度分析 + 人声活性热区与音色指纹**：自动识别 68–198 BPM（防倍速/半速误差，支持卡片一键 `÷2 / ×2`）、Bar 1.1 重拍、Rekordbox 乐句结构（`Intro / Build / Drop / Break / Outro`）、Drop 爆发位置、Camelot 调性、三频段波形、**STFT-HPSS 人声热区（波形顶部紫色 `VOCAL` 条带）**、**5D 音色情绪标签** 与 **7 大电音/暗潮风格**。
+2. **像真实 DJ 一样预演衔接（滑窗零人声打架优化）**：按真实 Pioneer DJM 通道拓扑模拟 **CH1 / CH2 双竖推音量、传统 Tempo 推钮对速/双盘同步推速、3 段 EQ、Color FX 低通/高通滤波器、3/4 拍 Echo Out**，配备 **Pioneer 风格上下双轨实时对拍尺（Phase Meter）**；系统会在 4 小节对齐网格上自动滑动搜索双轨人声打架率最低、音色最融洽的 `(A 切出, B 切入)` 接点，内置 **7 大风格 × 26 种换歌技巧**，边听边看推钮动作与上机口诀。
 3. **整场 Set 视角与无损改调**：自带 **整场 Set 弧线图（BPM/能量/衔接红黄绿节点）**、**4 套演出曲线智能排歌**、**一键和声体检（最小半音改调建议）** 以及 **可打印/手机查看的上机演出备忘单**。
 4. **直写 XDJ-RX3 原生 U 盘**：无需打开 Rekordbox，直接生成 `export.pdb` 与 `ANLZ0000.DAT/.EXT/.2EX`（含三频波形、乐句 PSSI、中文歌名、Hot Cue A–H），自动转码防 `E-8305` 报错。
 
@@ -23,8 +23,8 @@
 | 版本 | 适合场景 | 获取与启动方式 |
 | :--- | :--- | :--- |
 | **🌐 在线网页版** | 零安装体验、随时演示排歌与 26 种换歌技巧 | 直接打开 [在线网页版](https://lililili2587.github.io/dj-usb-studio/)。自带 5 首多风格合成 Demo（含 Darkwave），也支持拖入本地音频浏览器离线分析（零上传），可导出 `rekordbox.xml` 与演出备忘单。 |
-| **🍎 macOS 原生版** | Mac 日常排歌、恒速锁拍、诊断完善与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.3.0-macOS.zip` → 解压到固定目录 → 双击 **`Install-macOS.command`**（首次若提示未验证开发者，右键点「打开」）。安装后自动出现在「应用程序」与 Dock。 |
-| **🪟 Windows 版** | Win10/11 日常排歌、恒速锁拍、诊断与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.3.0-Windows.zip` → 解压 → 双击 **`Install-Windows.bat`**，自动创建桌面无黑框单入口快捷方式 **DJ USB Studio**。 |
+| **🍎 macOS 原生版** | Mac 日常排歌、恒速锁拍、人声避让与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.5.0-macOS.zip` → 解压到固定目录 → 双击 **`Install-macOS.command`**（首次若提示未验证开发者，右键点「打开」）。安装后自动出现在「应用程序」与 Dock。 |
+| **🪟 Windows 版** | Win10/11 日常排歌、恒速锁拍、人声避让与写盘 | 在 [Releases](https://github.com/lililili2587/dj-usb-studio/releases/latest) 下载 `DJ-USB-Studio-v1.5.0-Windows.zip` → 解压 → 双击 **`Install-Windows.bat`**，自动创建桌面无黑框单入口快捷方式 **DJ USB Studio**。 |
 
 > **桌面版环境前提**：需本机已安装 **Python 3.10+** 与 **FFmpeg**（Mac 执行 `brew install ffmpeg`，Windows 执行 `winget install Gyan.FFmpeg`）。
 

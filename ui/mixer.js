@@ -175,6 +175,23 @@
     const midY = h * 0.5;
     ctx.clearRect(0, 0, w, h);
 
+    // Plan A: Subtle Vocal Activity Heatmap along top edge of waveform (Violet ribbon = active singing!)
+    if (gridMeta && Array.isArray(gridMeta.vocalWindows) && gridMeta.vocalWindows.length > 0 && gridMeta.duration > 1) {
+      const durMs = gridMeta.duration * 1000;
+      const bandH = h >= 44 ? 4.5 : 3;
+      gridMeta.vocalWindows.forEach(([sMs, eMs]) => {
+        const vx0 = Math.max(0, Math.min(w, (Number(sMs) / durMs) * w));
+        const vx1 = Math.max(vx0 + 2, Math.min(w, (Number(eMs) / durMs) * w));
+        ctx.fillStyle = 'rgba(191, 90, 242, 0.58)';
+        ctx.fillRect(vx0, 0, vx1 - vx0, bandH);
+        if (h >= 44 && (vx1 - vx0) >= 30) {
+          ctx.fillStyle = 'rgba(233, 213, 255, 0.9)';
+          ctx.font = '700 7.5px -apple-system, BlinkMacSystemFont, sans-serif';
+          ctx.fillText('VOCAL', vx0 + 3, bandH + 7);
+        }
+      });
+    }
+
     if (gridMeta && gridMeta.mixZone && gridMeta.duration > 1) {
       const durMs = gridMeta.duration * 1000;
       const x0 = Math.max(0, Math.min(w, (gridMeta.mixZone.startMs / durMs) * w));
@@ -1305,6 +1322,7 @@
               duration: dur,
               phrases: t.phrases || [],
               drops: t.drop_profile?.drops || [],
+              vocalWindows: t.mix_profile?.vocal_windows_ms || [],
               mixZone: d.mixZone
             }
           : null

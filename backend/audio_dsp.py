@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-from scipy import signal
+from scipy import ndimage, signal
 
 try:
     import mutagen
@@ -1167,6 +1167,295 @@ def infer_style_and_drop_from_track(track: Dict[str, Any]) -> Tuple[str, Dict[st
     return style, dp
 
 
+def _classify_timbre_mood(brightness: float, warmth: float, roughness: float, vocal_ratio: float) -> str:
+    if brightness < 0.38 and roughness >= 0.48:
+        return "工业粗粝"
+    if brightness < 0.42 and warmth >= 0.56:
+        return "深沉低潜"
+    if brightness < 0.46:
+        return "冷峻暗调"
+    if brightness >= 0.62 and roughness < 0.45:
+        return "明亮通透"
+    if vocal_ratio >= 0.55:
+        return "人声律动"
+    if warmth >= 0.55:
+        return "温暖厚实"
+    return "均衡现代"
+
+
+def compute_mix_profile(
+    samples: np.ndarray,
+    sr: int,
+    bpm: float,
+    first_beat_ms: int,
+    duration_sec: float,
+) -> Dict[str, Any]:
+    """Plan A DSP: Fast STFT-HPSS vocal activity detector, per-4-bar mix density map & 5D timbre fingerprint."""
+    if len(samples) < sr * 2 or duration_sec < 4.0:
+        return {}
+
+    use_bpm = max(50.0, min(220.0, float(bpm or 124.0)))
+    bar_sec = (60.0 / use_bpm) * 4.0
+    block_bars = 4
+    block_sec = bar_sec * block_bars
+    first_sec = max(0.0, int(first_beat_ms or 0) / 1000.0)
+
+    # Downsample to 11025 Hz if needed? 22050 Hz with nperseg=1024, hop=512 is already ~0.18s for a 4-min track!
+    freqs, times, zxx = signal.stft(samples, fs=sr, nperseg=1024, noverlap=512, boundary=None)
+    mag = np.abs(zxx).astype(np.float32)
+    if mag.shape[1] < 16:
+        return {}
+
+    # Fast Harmonic-Percussive Source Separation (HPSS) via median filters
+    h_spec = ndimage.median_filter(mag, size=(1, 15))
+    p_spec = ndimage.median_filter(mag, size=(15, 1))
+    h2 = h_spec * h_spec
+    p2 = p_spec * p_spec
+    mask_h = h2 / (h2 + p2 + 1e-10)
+    h_mag = mag * mask_h
+    p_mag = mag * (1.0 - mask_h)
+
+    total_e = np.mean(mag, axis=0) + 1e-8
+
+    # Band masks
+    kick_mask = (freqs >= 35.0) & (freqs <= 165.0)
+    warm_mask = (freqs >= 40.0) & (freqs <= 450.0)
+    vocal_mask = (freqs >= 300.0) & (freqs <= 3400.0)
+    mel_mask = (freqs >= 180.0) & (freqs <= 5500.0)
+    grit_mask = (freqs >= 1800.0) & (freqs <= 6500.0)
+
+    kick_raw = np.mean(p_mag[kick_mask], axis=0) if np.any(kick_mask) else np.zeros(mag.shape[1])
+    mel_raw = np.mean(h_mag[mel_mask], axis=0) if np.any(mel_mask) else np.zeros(mag.shape[1])
+
+    # Vocal activity score: harmonic 300-3400Hz energy * syllabic modulation * spectral harmonic peakedness
+    v_slice = h_mag[vocal_mask] if np.any(vocal_mask) else h_mag
+    v_energy = np.mean(v_slice, axis=0)
+    # Spectral peakedness (1 - flatness): vocals have strong formant peaks vs flat noise
+    geo_mean = np.exp(np.mean(np.log(v_slice + 1e-7), axis=0))
+    peakedness = np.clip(1.0 - geo_mean / (v_energy + 1e-7), 0.0, 1.0)
+    # Syllabic modulation (~0.35s sliding std / mean)
+    v_smooth = ndimage.uniform_filter1d(v_energy, size=15)
+    v_sq_smooth = ndimage.uniform_filter1d(v_energy * v_energy, size=15)
+    v_std = np.sqrt(np.maximum(0.0, v_sq_smooth - v_smooth * v_smooth))
+    syll_mod = np.clip(v_std / (v_smooth + 1e-7), 0.0, 1.2)
+    # Vocal-band dominance vs total spectrum prevents kick-only intros from false-triggering
+    v_dom = np.clip((v_energy / total_e - 0.16) / 0.34, 0.0, 1.0)
+    vocal_raw = v_energy * (0.40 + 0.60 * peakedness) * (0.45 + 0.55 * np.clip(syll_mod * 1.35, 0.0, 1.0)) * (0.25 + 0.75 * v_dom)
+
+    # Robust 95th-percentile normalization
+    def _norm95(arr: np.ndarray, floor: float = 1e-5) -> np.ndarray:
+        p95 = float(np.percentile(arr, 95)) if len(arr) else floor
+        return np.clip(arr / max(floor, p95), 0.0, 1.0)
+
+    kick_env = _norm95(kick_raw)
+    mel_env = _norm95(mel_raw)
+    # Gate vocal_env gently by overall harmonic dominance so instrumental tracks stay low
+    vocal_scale = max(float(np.percentile(vocal_raw, 96)), float(np.mean(total_e)) * 0.22, 1e-5)
+    vocal_env = np.clip(vocal_raw / vocal_scale, 0.0, 1.0)
+
+    # Spectral centroid (brightness), warmth, roughness (flux + high-mid grit)
+    centroid_hz = np.sum(mag * freqs[:, None], axis=0) / (np.sum(mag, axis=0) + 1e-8)
+    bright_env = np.clip((centroid_hz - 450.0) / 3600.0, 0.0, 1.0)
+
+    warm_ratio = float(np.mean(np.mean(mag[warm_mask], axis=0) / total_e)) if np.any(warm_mask) else 0.5
+    warmth = round(float(np.clip((warm_ratio - 0.8) / 2.6, 0.0, 1.0)), 3)
+
+    flux = np.mean(np.maximum(0.0, np.diff(mag, axis=1)), axis=0)
+    flux_norm = float(np.mean(flux) / (np.mean(total_e) + 1e-8))
+    grit_ratio = float(np.mean(np.mean(mag[grit_mask], axis=0) / total_e)) if np.any(grit_mask) else 0.3
+    roughness = round(float(np.clip(flux_norm * 0.95 + grit_ratio * 0.45, 0.0, 1.0)), 3)
+    brightness = round(float(np.mean(bright_env)), 3)
+    perc_ratio = round(float(np.mean(p_mag) / (np.mean(mag) + 1e-8)), 3)
+
+    # Aggregate into 4-bar DJ blocks aligned to Beatgrid
+    n_blocks = max(1, int(math.ceil(max(1.0, duration_sec - first_sec) / block_sec)))
+    bars_list: List[Dict[str, Any]] = []
+    for b_idx in range(n_blocks):
+        t0 = first_sec + b_idx * block_sec
+        t1 = min(duration_sec, t0 + block_sec)
+        if t1 - t0 < 0.4:
+            break
+        i0 = int(np.searchsorted(times, t0))
+        i1 = int(np.searchsorted(times, t1))
+        if i1 <= i0:
+            i1 = min(len(times), i0 + 1)
+        v_val = round(float(np.mean(vocal_env[i0:i1])), 3)
+        k_val = round(float(np.mean(kick_env[i0:i1])), 3)
+        m_val = round(float(np.mean(mel_env[i0:i1])), 3)
+        br_val = round(float(np.mean(bright_env[i0:i1])), 3)
+        bars_list.append(
+            {
+                "start_bar": b_idx * block_bars + 1,
+                "end_bar": (b_idx + 1) * block_bars,
+                "start_ms": int(round(t0 * 1000.0)),
+                "end_ms": int(round(t1 * 1000.0)),
+                "vocal": v_val,
+                "kick": k_val,
+                "melody": m_val,
+                "brightness": br_val,
+            }
+        )
+
+    # Extract contiguous vocal-active windows for waveform UI overlay
+    vocal_thresh = 0.46
+    vocal_windows: List[List[int]] = []
+    for blk in bars_list:
+        if blk["vocal"] >= vocal_thresh:
+            if vocal_windows and blk["start_ms"] <= vocal_windows[-1][1] + 500:
+                vocal_windows[-1][1] = blk["end_ms"]
+            else:
+                vocal_windows.append([blk["start_ms"], blk["end_ms"]])
+
+    vocal_bars_cnt = sum(1 for b in bars_list if b["vocal"] >= vocal_thresh)
+    vocal_ratio = round(vocal_bars_cnt / max(1, len(bars_list)), 3)
+    first_vocal_bar = next((b["start_bar"] for b in bars_list if b["vocal"] >= vocal_thresh), 0)
+
+    # Earliest bar in the back 45% where vocals stay clear (< 0.40) to the end
+    clean_outro_bar = bars_list[-1]["start_bar"] if bars_list else 1
+    back_start = max(0, int(len(bars_list) * 0.55))
+    for i in range(len(bars_list) - 1, back_start - 1, -1):
+        if bars_list[i]["vocal"] < 0.40:
+            clean_outro_bar = bars_list[i]["start_bar"]
+        else:
+            break
+
+    mood_tag = _classify_timbre_mood(brightness, warmth, roughness, vocal_ratio)
+    return {
+        "source": "dsp_hpss",
+        "bar_unit": block_bars,
+        "bars": bars_list,
+        "vocal_windows_ms": vocal_windows,
+        "first_vocal_bar": first_vocal_bar,
+        "clean_outro_bar": clean_outro_bar,
+        "timbre": {
+            "brightness": brightness,
+            "warmth": warmth,
+            "roughness": roughness,
+            "vocal_ratio": vocal_ratio,
+            "perc_ratio": perc_ratio,
+            "mood_tag": mood_tag,
+            "vec": [brightness, warmth, roughness, vocal_ratio, perc_ratio],
+        },
+    }
+
+
+def infer_mix_profile_from_track(track: Dict[str, Any]) -> Dict[str, Any]:
+    """Fast fallback mix_profile for legacy DB tracks before full DSP re-analysis."""
+    existing = track.get("mix_profile")
+    if isinstance(existing, dict) and existing.get("bars") and existing.get("timbre"):
+        return existing
+
+    bpm = max(50.0, float(track.get("bpm") or 124.0))
+    dur = max(10.0, float(track.get("duration") or 180.0))
+    first_ms = int(track.get("first_beat_ms") or 0)
+    bar_sec = (60.0 / bpm) * 4.0
+    block_sec = bar_sec * 4
+    phrases = track.get("phrases") or []
+    wf = track.get("waveform_ui") or []
+    style = str(track.get("edm_style") or "house")
+
+    # Style-informed fallback timbre priors
+    priors = {
+        "darkwave": (0.36, 0.56, 0.48, 0.58, 0.44),
+        "techno": (0.38, 0.64, 0.54, 0.14, 0.66),
+        "house": (0.54, 0.58, 0.34, 0.42, 0.58),
+        "edm_drop": (0.66, 0.50, 0.46, 0.40, 0.54),
+        "trance_prog": (0.62, 0.48, 0.30, 0.32, 0.48),
+        "dnb": (0.60, 0.52, 0.58, 0.28, 0.72),
+        "bass_trap": (0.44, 0.70, 0.62, 0.30, 0.62),
+    }
+    br_p, wm_p, rg_p, vr_p, pr_p = priors.get(style, (0.50, 0.55, 0.40, 0.35, 0.55))
+
+    n_blocks = max(1, int(math.ceil(max(1.0, dur - first_ms / 1000.0) / block_sec)))
+    bars_list: List[Dict[str, Any]] = []
+    for b_idx in range(n_blocks):
+        t0 = first_ms / 1000.0 + b_idx * block_sec
+        t1 = min(dur, t0 + block_sec)
+        if t1 - t0 < 0.4:
+            break
+        mid_ms = int(round(((t0 + t1) * 0.5) * 1000.0))
+        ph = next((p for p in phrases if int(p.get("start_ms") or 0) <= mid_ms <= int(p.get("end_ms") or 0)), None)
+        kind = ph.get("kind") if ph else "chorus"
+        # Use waveform_ui mid/low ratios if available
+        mid_e = 0.5
+        low_e = 0.6
+        if len(wf) > 4:
+            w0 = max(0, min(len(wf) - 1, int((t0 / dur) * len(wf))))
+            w1 = max(w0 + 1, min(len(wf), int((t1 / dur) * len(wf))))
+            seg = wf[w0:w1]
+            low_e = sum(x[0] for x in seg) / (len(seg) * 100.0)
+            mid_e = sum(x[1] for x in seg) / (len(seg) * 100.0)
+        v_est = 0.15 if kind in ("intro", "outro") else (min(0.9, mid_e * (1.15 if style in ("darkwave", "house") else 0.72)))
+        k_est = 0.25 if kind == "down" else min(0.95, low_e * 1.1)
+        m_est = 0.28 if kind in ("intro", "outro") else min(0.95, mid_e * 1.1)
+        bars_list.append(
+            {
+                "start_bar": b_idx * 4 + 1,
+                "end_bar": (b_idx + 1) * 4,
+                "start_ms": int(round(t0 * 1000.0)),
+                "end_ms": int(round(t1 * 1000.0)),
+                "vocal": round(v_est, 3),
+                "kick": round(k_est, 3),
+                "melody": round(m_est, 3),
+                "brightness": round(br_p, 3),
+            }
+        )
+
+    vocal_windows: List[List[int]] = []
+    for blk in bars_list:
+        if blk["vocal"] >= 0.48:
+            if vocal_windows and blk["start_ms"] <= vocal_windows[-1][1] + 500:
+                vocal_windows[-1][1] = blk["end_ms"]
+            else:
+                vocal_windows.append([blk["start_ms"], blk["end_ms"]])
+
+    first_vocal_bar = next((b["start_bar"] for b in bars_list if b["vocal"] >= 0.48), 0)
+    clean_outro_bar = bars_list[-1]["start_bar"] if bars_list else 1
+    for i in range(len(bars_list) - 1, max(0, int(len(bars_list) * 0.55)) - 1, -1):
+        if bars_list[i]["vocal"] < 0.42:
+            clean_outro_bar = bars_list[i]["start_bar"]
+        else:
+            break
+
+    mood_tag = _classify_timbre_mood(br_p, wm_p, rg_p, vr_p)
+    return {
+        "source": "inferred",
+        "bar_unit": 4,
+        "bars": bars_list,
+        "vocal_windows_ms": vocal_windows,
+        "first_vocal_bar": first_vocal_bar,
+        "clean_outro_bar": clean_outro_bar,
+        "timbre": {
+            "brightness": br_p,
+            "warmth": wm_p,
+            "roughness": rg_p,
+            "vocal_ratio": vr_p,
+            "perc_ratio": pr_p,
+            "mood_tag": mood_tag,
+            "vec": [br_p, wm_p, rg_p, vr_p, pr_p],
+        },
+    }
+
+
+def compute_timbre_similarity(mp_a: Dict[str, Any], mp_b: Dict[str, Any]) -> Tuple[int, str]:
+    """Compute 0..100 timbre/atmosphere compatibility between two tracks using 5D timbre fingerprints."""
+    va = (mp_a or {}).get("timbre", {}).get("vec")
+    vb = (mp_b or {}).get("timbre", {}).get("vec")
+    if not va or not vb or len(va) != len(vb):
+        return 82, "音色接近 (82%)"
+    # Weighted Euclidean distance across [brightness, warmth, roughness, vocal_ratio, perc_ratio]
+    weights = (1.35, 1.0, 1.15, 0.65, 0.85)
+    dist = math.sqrt(sum(w * ((float(a) - float(b)) ** 2) for w, a, b in zip(weights, va, vb)) / sum(weights))
+    sim = max(25, min(99, int(round((1.0 - dist * 1.45) * 100.0))))
+    if sim >= 84:
+        lbl = f"音色氛围高度融洽 ({sim}%)"
+    elif sim >= 68:
+        lbl = f"音色过渡自然 ({sim}%)"
+    else:
+        lbl = f"音色冷暖跨度较大 ({sim}%)，建议用滤波/Echo 过渡"
+    return sim, lbl
+
+
 def realign_track_grid_and_phrases(
     file_path: str,
     bpm: Optional[float] = None,
@@ -1193,6 +1482,7 @@ def realign_track_grid_and_phrases(
     edm_style, drop_profile = _build_drop_profile_and_style(
         low, mid, high, full, sr, use_bpm, aligned_first_ms, duration_sec, phrases, genre_tag=genre_tag, title=title
     )
+    mix_profile = compute_mix_profile(samples, sr, use_bpm, aligned_first_ms, duration_sec)
     return {
         "bpm": use_bpm,
         "first_beat_ms": aligned_first_ms,
@@ -1201,6 +1491,7 @@ def realign_track_grid_and_phrases(
         "cues": cues,
         "edm_style": edm_style,
         "drop_profile": drop_profile,
+        "mix_profile": mix_profile,
     }
 
 
@@ -1327,6 +1618,7 @@ def analyze_full_track(
     edm_style, drop_profile = _build_drop_profile_and_style(
         low, mid, high, full, sr, bpm, first_beat_ms, duration_sec, phrases, genre_tag=genre_tag, title=title
     )
+    mix_profile = compute_mix_profile(samples, sr, bpm, first_beat_ms, duration_sec)
 
     # 1200-column high-res 3-band UI waveform (matches Pioneer PWV6 overview resolution): [[low, mid, high], ...] in 0..100
     ui_bins = 1200
@@ -1361,6 +1653,7 @@ def analyze_full_track(
         "phrases": phrases,
         "edm_style": edm_style,
         "drop_profile": drop_profile,
+        "mix_profile": mix_profile,
         "analyzed": True,
     }
     if compute_pioneer_buffers:

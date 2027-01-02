@@ -12,16 +12,20 @@
 | 平台 / Platform | 入口 / Download | 核心能力 / Capabilities |
 | :--- | :--- | :--- |
 | **🌐 在线网页版 (Web Edition)** | **[立即在线打开 Live Demo →](https://lililili2587.github.io/dj-usb-studio/)** | 零安装纯浏览器离线运行 · 内置 5 首多风格 Demo（House / EDM / Techno / Darkwave / DnB）· 支持拖入本地音频离线分析 · 7 大风格 26 种真实 DJ 换歌技法 + 上下双轨对拍尺 + 整场 Set 弧线图 · 导出 `rekordbox.xml` 与演出备忘单 |
-| **🍎 macOS 原生桌面版** | **[下载 DJ-USB-Studio-v1.3.0-macOS.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 原生 Swift Cocoa + WebKit 桌面应用（独立 Dock 图标、⌘Q 联动退出）· **恒定主速度排歌（快歌降速打）+ 歌单深度诊断完善（Setlist Doctor）** · 支持导入 Rekordbox XML / M3U8 / 本地文件夹 · 全曲 Python DSP + Retina 120fps 波形 · 整曲无损改调 · 原生写入 XDJ-RX3 U 盘 |
-| **🪟 Windows 10/11 桌面版** | **[下载 DJ-USB-Studio-v1.3.0-Windows.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 一键静默单入口桌面端（无黑框）· 全套恒定主速度锁拍、Setlist Doctor 诊断完善、26 种真实 DJ 混音演示、整曲改调与 XDJ-RX3 U 盘原生导出 |
+| **🍎 macOS 原生桌面版** | **[下载 DJ-USB-Studio-v1.5.0-macOS.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 原生 Swift Cocoa + WebKit 桌面应用（macOS Tahoe Liquid Glass 悬浮顶栏/侧边栏 · 独立 Dock 图标、⌘Q 联动退出）· **STFT-HPSS 人声热区 + 5D 音色指纹 + 滑窗零人声打架接点优化** · 恒定主速度锁拍 + Setlist Doctor 歌单诊断 · Retina 120fps 波形 · 整曲无损改调 · 原生写入 XDJ-RX3 U 盘 |
+| **🪟 Windows 10/11 桌面版** | **[下载 DJ-USB-Studio-v1.5.0-Windows.zip →](https://github.com/lililili2587/dj-usb-studio/releases/latest)** | 一键静默单入口桌面端（无黑框）· 全套 STFT-HPSS 人声避让与音色连续性算法、恒定主速度锁拍、Setlist Doctor 诊断完善、26 种真实 DJ 混音演示、整曲改调与 XDJ-RX3 U 盘原生导出 |
 
 ---
 
 ## 核心亮点 · Key Features
 
-### 1. 黑曜石精密硬件混音台 & Pioneer 风格对拍尺（Obsidian Studio Hardware UI）
-- **100vh 固定视口桌面架构**：顶部固定双碟混音台与旋转唱盘，下方歌单侧边栏与排歌区独立滚动。
-- **真实 Pioneer DJM 通道拓扑**：独立 **CH1 / CH2 竖向音量推子**（配电平光柱与金属推子帽）、中心直通横推、3 段 EQ、双极 **Sound Color FX（LPF / HPF）**、以及 **Post-Fader 3/4 拍同步 Echo Out**。
+### 1. Apple HIG Liquid Glass 精密硬件混音台 & Pioneer 风格对拍尺
+- **Apple macOS Tahoe 双层视觉架构**：悬浮顶栏、侧边栏、工具栏与弹窗采用 Liquid Glass 半透明毛玻璃材质，下方混音台与排歌区采用纯黑不透明内容层，支持整页平滑滚动与顶部折叠切换 **「26种技法」**。
+- **真实 Pioneer DJM 通道拓扑**：独立 **CH1 / CH2 竖向音量推子**（配电平光柱与金属推子帽）、中心直通横推、2 行规整排布的 3 段 EQ + 双极 **Sound Color FX（LPF / HPF）**、以及 **Post-Fader 3/4 拍同步 Echo Out**。
+- **STFT-HPSS 人声活性热区 & 5D 音色指纹（零外部模型纯本地 DSP）**：
+  - 全曲自动做谐波/打击乐分离（STFT-HPSS）提取每 4 小节 **人声活性 / 底鼓密度 / 旋律密度 / 频谱亮度** 曲线，双碟与卡片波形顶部直接绘制 **紫色 `VOCAL` 人声热区条**，一眼看清哪段有唱腔、哪段纯器乐可安全长混；
+  - 提取 5 维音色指纹自动打标情绪与质感（`明亮通透 / 冷峻暗涌 / 温暖醇厚 / 强劲轰炸 / 颗粒粗糙`）；
+  - **双轨滑窗接点优化器**：预听 A→B 时以 4 小节为步长自动搜索 `(A 切出, B 切入)` 最佳组合，避开双轨人声同时叠加（人声打架率降至最低），优先促成「A 人声刚落 → B 切入」的顺滑交接，并在混音教练面板实时汇报人声安全度与音色融洽度。
 - **Pioneer XDJ-RX3 风格上下双轨实时对拍尺（Phase Meter）**：60fps 滚动双轨波形 + 红白 Beatgrid 节拍线 + 中心固定播放头 + 实时 `PHASE LOCKED (±ms)` 锁拍状态灯。
 - **键盘真机打碟控制**：`Space` / `Shift+Space` 播停 A/B、`1–4` / `7–0` 触发 Hot Cue、`B` 瞬切低音（Bass Swap）、`←/→` 轻推横推、`C` 横推居中、`M` 一键预听衔接。
 
@@ -49,14 +53,14 @@
 ## 安装与运行 · Installation
 
 ### macOS（Apple Silicon / Intel）
-1. 下载最新的 `DJ-USB-Studio-v1.3.0-macOS.zip` 并解压到任意长期保留目录（如 `~/DJ-USB-Studio`）。
+1. 下载最新的 `DJ-USB-Studio-v1.5.0-macOS.zip` 并解压到任意长期保留目录（如 `~/DJ-USB-Studio`）。
 2. 双击运行 **`Install-macOS.command`**（首次若提示未验证开发者，右键 → 打开）：
    - 自动创建独立 `.venv` 并安装 Python 依赖；
    - 自动将原生 `DJ USB Studio.app` 安装到 `/Applications` 并启动。
 3. 需本机已安装 Python 3.10+ 与 `ffmpeg`（推荐 `brew install ffmpeg`）。
 
 ### Windows 10 / 11
-1. 下载最新的 `DJ-USB-Studio-v1.3.0-Windows.zip` 并解压到任意目录。
+1. 下载最新的 `DJ-USB-Studio-v1.5.0-Windows.zip` 并解压到任意目录。
 2. 双击运行 **`Install-Windows.bat`**：
    - 自动创建 `.venv`、安装依赖并在桌面生成无黑框单入口快捷方式 **DJ USB Studio**。
 3. 需本机已安装 Python 3.10+ 与 `ffmpeg`（推荐 `winget install Gyan.FFmpeg`）。

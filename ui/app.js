@@ -976,12 +976,22 @@
     if (anchorsEl) {
       const dA = plan.deck_a || {};
       const dB = plan.deck_b || {};
+      const audit = plan.smart_mix_audit || null;
       const dropATxt = dA.drop_ms != null ? ` · 🔥 Drop @ ${formatTime(dA.drop_ms / 1000)}` : '';
       const dropBTxt = dB.drop_ms != null ? ` · 🔥 Drop @ ${formatTime(dB.drop_ms / 1000)}` : '';
+      const vocalPill = audit
+        ? `<span class="coach-anchor-pill vocal-${escapeHtml(audit.vocal_level || 'ok')}">🎤 <strong>人声：</strong>${escapeHtml(audit.vocal_status_zh || '')}</span>`
+        : '';
+      const timbrePill = audit
+        ? `<span class="coach-anchor-pill">🎨 <strong>音色：</strong>${escapeHtml(audit.mood_a || '')}→${escapeHtml(audit.mood_b || '')} (${audit.timbre_similarity_pct ?? 85}%)</span>`
+        : '';
+      const summaryTxt = audit?.summary_zh ? audit.summary_zh : (plan.reason_zh || '');
       anchorsEl.innerHTML = `
         <span class="coach-anchor-pill">🅰 <strong>A 切出：</strong>${escapeHtml(dA.anchor_label || 'Outro')} · Bar ${dA.start_bar || 1} (${formatTime((dA.mix_start_ms || 0) / 1000)})${dropATxt}</span>
         <span class="coach-anchor-pill">🅱 <strong>B 切入：</strong>${escapeHtml(dB.anchor_label || 'Intro')} · Bar ${dB.start_bar || 1} (${formatTime((dB.cue_in_ms || 0) / 1000)})${dropBTxt}</span>
-        <span style="color:#94a3b8;">💡 ${escapeHtml(plan.reason_zh || '')}</span>
+        ${vocalPill}
+        ${timbrePill}
+        <span style="color:var(--label-2);">💡 ${escapeHtml(summaryTxt)}</span>
       `;
     }
 
@@ -1373,6 +1383,7 @@
                 const sm = STYLE_META_MAP[t.edm_style] || { short: t.edm_style, name: t.edm_style };
                 return `<span class="pill style-pill" data-cycle-style="${escapeHtml(t.id)}" title="电音风格：${escapeHtml(sm.name)}（点击切换风格，自动匹配专属 DJ 技法）">${escapeHtml(sm.short)}</span>`;
               })() : ''}
+              ${hasFile && t.mix_profile && t.mix_profile.timbre && t.mix_profile.timbre.mood_tag ? `<span class="pill timbre-pill" title="声学音色指纹：明亮度 ${Math.round((t.mix_profile.timbre.brightness || 0) * 100)}% · 温暖度 ${Math.round((t.mix_profile.timbre.warmth || 0) * 100)}% · 人声占比 ${Math.round((t.mix_profile.timbre.vocal_ratio || 0) * 100)}%${t.mix_profile.first_vocal_bar ? `（约 Bar ${t.mix_profile.first_vocal_bar} 起人声）` : '（纯器乐/极少人声）'}">${escapeHtml(t.mix_profile.timbre.mood_tag)}${(t.mix_profile.timbre.vocal_ratio || 0) >= 0.42 ? ' · 🎤' : ''}</span>` : ''}
               ${hasFile && t.drop_profile && t.drop_profile.drop_count > 0 ? `<span class="pill drop-pill" title="检测到 ${t.drop_profile.drop_count} 个 Drop，主 Drop 位于 ${formatTime((t.drop_profile.main_drop_ms || 0) / 1000)}（冲击度 ${Math.round((t.drop_profile.drop_impact || 0) * 100)}%）">Drop ${formatTime((t.drop_profile.main_drop_ms || 0) / 1000)}</span>` : ''}
               ${Number(t.transpose_semitones) ? `<span class="pill shifted" title="已从原调 ${escapeHtml(t.original_camelot || '--')} 转调">${Number(t.transpose_semitones) > 0 ? `+${t.transpose_semitones}` : t.transpose_semitones}st${t.original_camelot ? ` (${escapeHtml(t.original_camelot)}→${escapeHtml(t.camelot)})` : ''}</span>` : ''}
               ${t.energy ? `<span class="pill energy">E${t.energy}</span>` : ''}
@@ -1418,7 +1429,8 @@
           first_beat_ms: tr.first_beat_ms,
           duration: tr.duration,
           phrases: tr.phrases || [],
-          drops: tr.drop_profile?.drops || []
+          drops: tr.drop_profile?.drops || [],
+          vocalWindows: tr.mix_profile?.vocal_windows_ms || []
         });
       }
     });

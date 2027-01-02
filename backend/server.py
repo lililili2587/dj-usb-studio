@@ -28,6 +28,7 @@ from .audio_dsp import (
     EDM_STYLE_CATALOG,
     analyze_full_track,
     check_xdj_rx3_compatibility,
+    infer_mix_profile_from_track,
     infer_style_and_drop_from_track,
     match_online_track_to_local,
     probe_audio_file,
@@ -192,6 +193,8 @@ def _enrich_track_for_ui(t: Dict[str, Any]) -> Dict[str, Any]:
         t["edm_style"] = eff_style
     if not t.get("drop_profile"):
         t["drop_profile"] = eff_dp
+    if not (isinstance(t.get("mix_profile"), dict) and t["mix_profile"].get("bars")):
+        t["mix_profile"] = infer_mix_profile_from_track(t)
     return t
 
 
@@ -337,6 +340,7 @@ def api_grid_align_track(track_id: str, payload: Dict[str, Any] = Body(...)) -> 
         "first_beat_ms": aligned["first_beat_ms"],
         "phrases": aligned["phrases"],
         "drop_profile": aligned.get("drop_profile", {}),
+        "mix_profile": aligned.get("mix_profile", {}),
         "analyzed": True,
     }
     # Keep original_bpm synced when track isn't varispeed-transposed
@@ -1233,7 +1237,12 @@ def api_start_analyze(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
         targets = [
             t
             for t in list_tracks(playlist_id or "all")
-            if t.get("file_path") and Path(t["file_path"]).is_file() and (force or not t.get("analyzed") or not t.get("phrases"))
+            if t.get("file_path") and Path(t["file_path"]).is_file() and (
+                force
+                or not t.get("analyzed")
+                or not t.get("phrases")
+                or not (isinstance(t.get("mix_profile"), dict) and t["mix_profile"].get("source") in ("dsp_hpss", "demucs"))
+            )
         ]
 
     job_id = f"job-{uuid.uuid4().hex[:10]}"
@@ -1269,6 +1278,7 @@ def api_start_analyze(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
                         "waveform_ui": dsp["waveform_ui"],
                         "phrases": dsp.get("phrases", []),
                         "drop_profile": dsp.get("drop_profile", {}),
+                        "mix_profile": dsp.get("mix_profile", {}),
                         "analyzed": True,
                     }
                     if force or not tr.get("edm_style"):

@@ -219,6 +219,7 @@
     if (!global.__DJ_HD_WAVE_CACHE__) global.__DJ_HD_WAVE_CACHE__ = new Map();
     if (hd) global.__DJ_HD_WAVE_CACHE__.set(id, hd);
     const waveform_ui = computeWaveformFromPcm(pcm, sr, 1200);
+    const mix_profile = computeMixProfileWeb(waveform_ui, bpm, duration, phrases, edm_style);
 
     const cues = [
       { hot_cue: 1, type: 'cue', time_ms: 0, comment: 'Mix In' },
@@ -253,6 +254,7 @@
         waveform_ui,
         phrases,
         cues,
+        mix_profile,
         drop_profile: {
           drop_count: drops.length,
           main_drop_ms: drops[0]?.start_ms || 0,
@@ -514,6 +516,7 @@
         analyzed: true,
         waveform_ui,
         phrases,
+        mix_profile: computeMixProfileWeb(waveform_ui, bpm, duration, phrases, style),
         cues: [
           { hot_cue: 1, type: 'cue', time_ms: 0, comment: 'Mix In' },
           ...(drops[0] ? [{ hot_cue: 2, type: 'cue', time_ms: drops[0].start_ms, comment: 'Drop 1' }] : []),
@@ -528,6 +531,180 @@
         },
         playlist_ids: ['default']
       }
+    };
+  }
+
+  function classifyMoodWeb(brightness, warmth, roughness, vocalRatio) {
+    if (brightness < 0.38 && roughness >= 0.48) return '工业粗粝';
+    if (brightness < 0.42 && warmth >= 0.56) return '深沉低潜';
+    if (brightness < 0.46) return '冷峻暗调';
+    if (brightness >= 0.62 && roughness < 0.45) return '明亮通透';
+    if (vocalRatio >= 0.52) return '人声律动';
+    if (warmth >= 0.55) return '温暖厚实';
+    return '均衡现代';
+  }
+
+  function computeMixProfileWeb(waveformUi, bpm, duration, phrases, style = 'house') {
+    const useBpm = Math.max(50, Number(bpm) || 124);
+    const dur = Math.max(10, Number(duration) || 120);
+    const barSec = (60 / useBpm) * 4;
+    const blockSec = barSec * 4;
+    const nBlocks = Math.max(1, Math.ceil(dur / blockSec));
+    const wf = Array.isArray(waveformUi) ? waveformUi : [];
+    const bars = [];
+    let sumL = 0, sumM = 0, sumH = 0, fluxSum = 0;
+
+    for (let i = 0; i < nBlocks; i++) {
+      const t0 = i * blockSec;
+      const t1 = Math.min(dur, t0 + blockSec);
+      const midMs = Math.round(((t0 + t1) * 0.5) * 1000);
+      const ph = (phrases || []).find((p) => (p.start_ms || 0) <= midMs && midMs <= (p.end_ms || 0));
+      const kind = ph ? ph.kind : 'chorus';
+      let l = 0.5, m = 0.45, h = 0.35, fl = 0.25;
+      if (wf.length > 4) {
+        const w0 = Math.max(0, Math.min(wf.length - 1, Math.floor((t0 / dur) * wf.length)));
+        const w1 = Math.max(w0 + 1, Math.min(wf.length, Math.floor((t1 / dur) * wf.length)));
+        let sl = 0, sm = 0, sh = 0, sf = 0;
+        for (let k = w0; k < w1; k++) {
+          sl += wf[k][0] / 100;
+          sm += wf[k][1] / 100;
+          sh += wf[k][2] / 100;
+          if (k > w0) sf += Math.abs(wf[k][1] - wf[k - 1][1]) / 100;
+        }
+        const cnt = Math.max(1, w1 - w0);
+        l = sl / cnt; m = sm / cnt; h = sh / cnt; fl = sf / cnt;
+      }
+      sumL += l; sumM += m; sumH += h; fluxSum += fl;
+      // Modulated mid harmonic activity outside pure drum intros/outros estimates vocal presence
+      const vocalFactor = style === 'darkwave' ? 1.18 : (style === 'techno' ? 0.55 : 0.92);
+      const v = kind === 'intro' || kind === 'outro' ? Math.min(0.28, m * 0.4) : Math.min(0.95, m * vocalFactor * (0.65 + fl * 1.4));
+      const kKick = kind === 'down' ? 0.2 : Math.min(0.98, l * 1.15);
+      const mel = kind === 'intro' || kind === 'outro' ? Math.min(0.4, m * 0.65) : Math.min(0.95, m * 1.1);
+      const br = Math.min(1, Math.max(0, (h * 1.3 + m * 0.5) / (l + m + h + 0.01)));
+      bars.push({
+        start_bar: i * 4 + 1, end_bar: (i + 1) * 4,
+        start_ms: Math.round(t0 * 1000), end_ms: Math.round(t1 * 1000),
+        vocal: Number(v.toFixed(3)), kick: Number(kKick.toFixed(3)),
+        melody: Number(mel.toFixed(3)), brightness: Number(br.toFixed(3))
+      });
+    }
+
+    const vocal_windows_ms = [];
+    bars.forEach((b) => {
+      if (b.vocal >= 0.46) {
+        if (vocal_windows_ms.length && b.start_ms <= vocal_windows_ms[vocal_windows_ms.length - 1][1] + 500) {
+          vocal_windows_ms[vocal_windows_ms.length - 1][1] = b.end_ms;
+        } else vocal_windows_ms.push([b.start_ms, b.end_ms]);
+      }
+    });
+
+    const tot = Math.max(0.01, sumL + sumM + sumH);
+    const brightness = Number(Math.min(1, Math.max(0.18, (sumH * 1.55 + sumM * 0.45) / tot)).toFixed(3));
+    const warmth = Number(Math.min(1, Math.max(0.2, (sumL * 1.4) / tot)).toFixed(3));
+    const roughness = Number(Math.min(1, Math.max(0.18, (fluxSum / nBlocks) * 2.2 + (style === 'dnb' || style === 'techno' ? 0.16 : 0))).toFixed(3));
+    const vocal_ratio = Number((bars.filter((b) => b.vocal >= 0.46).length / nBlocks).toFixed(3));
+    const perc_ratio = Number(Math.min(1, Math.max(0.2, (sumL + sumH) / (tot * 1.2))).toFixed(3));
+    const first_vocal_bar = (bars.find((b) => b.vocal >= 0.46) || {}).start_bar || 0;
+    let clean_outro_bar = bars[bars.length - 1]?.start_bar || 1;
+    for (let i = bars.length - 1; i >= Math.floor(bars.length * 0.55); i--) {
+      if (bars[i].vocal < 0.40) clean_outro_bar = bars[i].start_bar;
+      else break;
+    }
+    return {
+      source: 'web_dsp',
+      bar_unit: 4,
+      bars,
+      vocal_windows_ms,
+      first_vocal_bar,
+      clean_outro_bar,
+      timbre: {
+        brightness, warmth, roughness, vocal_ratio, perc_ratio,
+        mood_tag: classifyMoodWeb(brightness, warmth, roughness, vocal_ratio),
+        vec: [brightness, warmth, roughness, vocal_ratio, perc_ratio]
+      }
+    };
+  }
+
+  function timbreSimWeb(mpA, mpB) {
+    const va = mpA?.timbre?.vec, vb = mpB?.timbre?.vec;
+    if (!va || !vb || va.length !== vb.length) return { sim: 82, label: '音色接近 (82%)' };
+    const w = [1.35, 1.0, 1.15, 0.65, 0.85];
+    const wSum = 5.0;
+    let s = 0;
+    for (let i = 0; i < va.length; i++) s += w[i] * Math.pow(va[i] - vb[i], 2);
+    const sim = Math.max(25, Math.min(99, Math.round((1 - Math.sqrt(s / wSum) * 1.45) * 100)));
+    const label = sim >= 84 ? `音色氛围高度融洽 (${sim}%)` : sim >= 68 ? `音色过渡自然 (${sim}%)` : `音色冷暖跨度较大 (${sim}%)，建议滤波过渡`;
+    return { sim, label };
+  }
+
+  function optimizeMixWindowWeb(trA, trB, bars, anchorMode, barMsA, barMsB, durA, durB, harmony, defA, defB) {
+    const mpA = trA.mix_profile || computeMixProfileWeb(trA.waveform_ui, trA.bpm, trA.duration, trA.phrases, trA.edm_style);
+    const mpB = trB.mix_profile || computeMixProfileWeb(trB.waveform_ui, trB.bpm, trB.duration, trB.phrases, trB.edm_style);
+    const bA = mpA.bars || [], bB = mpB.bars || [];
+    const { sim, label } = timbreSimWeb(mpA, mpB);
+    const moodA = mpA.timbre?.mood_tag || '均衡', moodB = mpB.timbre?.mood_tag || '均衡';
+    const kBlocks = Math.max(1, Math.round(bars / 4));
+    const keyOk = Boolean(harmony?.compatible ?? true);
+
+    const evalPair = (ia, ib) => {
+      if (!bA.length || !bB.length) return { sc: 75, vc: 0, mc: 0 };
+      let vcS = 0, mcS = 0, wS = 0, gOk = 0;
+      for (let j = 0; j < kBlocks; j++) {
+        const a = bA[Math.min(bA.length - 1, ia + j)];
+        const b = bB[Math.min(bB.length - 1, ib + j)];
+        const u = (j + 0.5) / kBlocks;
+        const bw = 0.65 + 0.7 * (1 - Math.abs(2 * u - 1));
+        vcS += (a.vocal * b.vocal) * bw;
+        mcS += (a.melody * b.melody) * bw;
+        wS += bw;
+        if (Math.max(a.kick, b.kick) >= 0.42) gOk++;
+      }
+      const vc = Math.min(1, vcS / Math.max(1e-6, wS));
+      const mc = Math.min(1, mcS / Math.max(1e-6, wS));
+      const bFirst = bB[Math.min(bB.length - 1, ib)].vocal;
+      const aLast = bA[Math.min(bA.length - 1, ia + kBlocks - 1)].vocal;
+      const handoff = (bFirst < 0.36 && aLast < 0.38 ? 10 : 0);
+      const sc = 88 - vc * 68 - mc * (keyOk ? 10 : 32) + handoff + (anchorMode === 'breakdown_blend' ? 0 : (gOk / kBlocks) * 8);
+      return { sc, vc, mc };
+    };
+
+    const defIA = bA.length ? Math.max(0, Math.min(Math.max(0, bA.length - kBlocks), Math.floor(defA / (barMsA * 4)))) : 0;
+    const defIB = bB.length ? Math.max(0, Math.min(Math.max(0, bB.length - kBlocks), Math.floor(defB / (barMsB * 4)))) : 0;
+    let best = evalPair(defIA, defIB);
+    let bestIA = defIA, bestIB = defIB, shifted = false;
+
+    if (['outro_to_drop', 'breakdown_blend', 'double_drop'].includes(anchorMode) && bA.length > kBlocks + 1 && bB.length > kBlocks + 1) {
+      const minA = Math.max(0, Math.floor(bA.length * 0.48));
+      const maxA = Math.max(minA, bA.length - kBlocks);
+      const maxB = Math.max(0, Math.min(bB.length - kBlocks, Math.floor(bB.length * 0.45)));
+      for (let ia = minA; ia <= maxA; ia++) {
+        for (let ib = 0; ib <= maxB; ib++) {
+          const ev = evalPair(ia, ib);
+          const adj = ev.sc - Math.min(8, Math.abs(ia - defIA) * 1.1 + Math.abs(ib - defIB) * 1.1);
+          if (adj > (shifted ? best.sc : best.sc + 6.5)) {
+            best = { ...ev, sc: adj };
+            bestIA = ia; bestIB = ib;
+            shifted = (ia !== defIA || ib !== defIB);
+          }
+        }
+      }
+    }
+
+    const optA = shifted && bA[bestIA] ? Math.min(Math.max(0, durA - bars * barMsA - 500), bA[bestIA].start_ms) : defA;
+    const optB = shifted && bB[bestIB] ? Math.min(Math.max(0, durB - bars * barMsB - 500), bB[bestIB].start_ms) : defB;
+    const vcPct = Math.round(best.vc * 100);
+    const vocal_level = vcPct <= 14 ? 'ok' : vcPct <= 36 ? 'warn' : 'clash';
+    const vocal_status_zh = vcPct <= 14 ? `零人声打架 (${vcPct}%)` : vcPct <= 36 ? `轻度人声重叠 (${vcPct}%)，建议微收 A 中频` : `人声重叠较高 (${vcPct}%)，建议中频挖槽或 Echo Out`;
+    const barA = Math.floor(optA / barMsA) + 1;
+    const barB = Math.floor(optB / barMsB) + 1;
+    return {
+      mix_start_a_ms: optA, cue_in_b_ms: optB, bar_a: barA, bar_b: barB, shifted,
+      vocal_clash_pct: vcPct, vocal_level, vocal_status_zh,
+      timbre_similarity_pct: sim, timbre_label_zh: label, mood_a: moodA, mood_b: moodB,
+      mix_quality_score: Math.max(25, Math.min(99, Math.round(0.45 * (100 - vcPct) + 0.30 * (keyOk ? 95 : 58) + 0.25 * sim))),
+      summary_zh: shifted
+        ? `✨ 滑窗防撞优化：已微调至 A Bar ${barA} → B Bar ${barB}（${vocal_status_zh} · ${moodA}→${moodB} ${label}）`
+        : `🎯 叠轨声学评估：${vocal_status_zh} · ${moodA}→${moodB} · ${label}`
     };
   }
 
@@ -895,6 +1072,13 @@
     }
 
     startA = Math.min(Math.max(0, durA - transMs - 500), Math.max(0, startA));
+    const smart_mix_audit = optimizeMixWindowWeb(trA, trB, bars, meta.anchor_mode, barMsA, barMsB, durA, durB, harmony, startA, inB);
+    if (smart_mix_audit.shifted) {
+      startA = smart_mix_audit.mix_start_a_ms;
+      inB = smart_mix_audit.cue_in_b_ms;
+      anchorA = `✨ 智能防撞出点 Bar ${smart_mix_audit.bar_a}`;
+      anchorB = `✨ 智能防撞进点 Bar ${smart_mix_audit.bar_b}`;
+    }
     const leadBars = bars >= 16 ? 2 : 4;
     const leadMs = Math.max(0, startA - Math.round(leadBars * barMsA));
     const entryU = meta.anchor_mode === 'echo_to_drop' ? 0.88 : 0;
@@ -914,6 +1098,7 @@
       reason_zh: techOverride !== 'auto' ? `已切换技法：${meta.name_zh}` : reason,
       bpm_sync: bpmSync,
       harmony,
+      smart_mix_audit,
       bar_duration_ms: Number((barMsA / Math.max(0.5, rateA)).toFixed(2)),
       transition_bars: bars,
       transition_duration_ms: Math.round(transMs / Math.max(0.5, rateA)),

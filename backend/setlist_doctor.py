@@ -10,7 +10,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .audio_dsp import EDM_STYLE_CATALOG, shift_camelot_key
+from .audio_dsp import (
+    EDM_STYLE_CATALOG,
+    compute_timbre_similarity,
+    infer_mix_profile_from_track,
+    shift_camelot_key,
+)
 
 
 def _parse_camelot(code: str) -> Optional[Tuple[int, str]]:
@@ -248,6 +253,11 @@ def _sequence_tracks(
                     s -= abs(fit["pct_shift"]) * 0.9
                     if prev.get("edm_style") and prev.get("edm_style") == cand.get("edm_style"):
                         s += 8.0
+                    # Plan A: Timbre continuity reward so cold/dark/warm/bright sonic atmosphere flows naturally
+                    t_sim, _ = compute_timbre_similarity(
+                        infer_mix_profile_from_track(prev), infer_mix_profile_from_track(cand)
+                    )
+                    s += (t_sim - 65.0) * 0.25
                     if s > best_s:
                         best_s = s
                         best_i = i
@@ -325,6 +335,11 @@ def _sequence_tracks(
 
             if prev.get("edm_style") and cand.get("edm_style") and prev.get("edm_style") == cand.get("edm_style"):
                 score += 6.0
+            # Plan A: Timbre atmosphere continuity
+            t_sim, _ = compute_timbre_similarity(
+                infer_mix_profile_from_track(prev), infer_mix_profile_from_track(cand)
+            )
+            score += (t_sim - 65.0) * 0.22
 
             cand_e = float(cand.get("energy") or 3)
             e_gap = abs(cand_e - target_e)
@@ -685,6 +700,46 @@ def diagnose_setlist(
                     "track_b_id": b["id"],
                 },
             })
+
+        # Plan A: Timbre atmosphere chasm & high vocal-overlap risk audit
+        mp_a = infer_mix_profile_from_track(a)
+        mp_b = infer_mix_profile_from_track(b)
+        t_sim, _ = compute_timbre_similarity(mp_a, mp_b)
+        mood_a = (mp_a.get("timbre") or {}).get("mood_tag") or "均衡"
+        mood_b = (mp_b.get("timbre") or {}).get("mood_tag") or "均衡"
+        if t_sim < 62:
+            issues.append({
+                "id": f"timbre-{a['id']}-{b['id']}",
+                "category": "timbre",
+                "severity": "tip",
+                "title_zh": f"音色氛围跨度大：#{i + 1} ({mood_a}) → #{i + 2} ({mood_b})",
+                "detail_zh": f"「{a.get('title')}」到「{b.get('title')}」音色相似度仅 {t_sim}%，即使同速同调也可能感觉冷暖跳变。",
+                "fix_hint_zh": "建议用高通/低通滤波雕塑或冷峻回声雾化过渡，或按音色流微调顺序。",
+                "track_indices": [i, i + 1],
+                "track_a_id": a["id"],
+                "track_b_id": b["id"],
+                "fix_action": "audition",
+                "fix_params": {"track_a_id": a["id"], "track_b_id": b["id"]},
+            })
+        bars_a = mp_a.get("bars") or []
+        bars_b = mp_b.get("bars") or []
+        if len(bars_a) >= 3 and len(bars_b) >= 2:
+            tail_v = sum(float(x.get("vocal") or 0) for x in bars_a[-2:]) / 2.0
+            head_v = float(bars_b[0].get("vocal") or 0)
+            if tail_v >= 0.52 and head_v >= 0.50:
+                issues.append({
+                    "id": f"vocal-{a['id']}-{b['id']}",
+                    "category": "vocal",
+                    "severity": "warning",
+                    "title_zh": f"高风险人声撞车：#{i + 1} 尾奏有人声 × #{i + 2} 开头直接开口",
+                    "detail_zh": f"「{a.get('title')}」尾段持续有人声，而「{b.get('title')}」前 4 小节即有人声进入，常规叠轨易打架。",
+                    "fix_hint_zh": "点试听即可自动启用滑窗防撞移位，或选用「人声避让中频雕刻 / Echo Out」。",
+                    "track_indices": [i, i + 1],
+                    "track_a_id": a["id"],
+                    "track_b_id": b["id"],
+                    "fix_action": "audition",
+                    "fix_params": {"track_a_id": a["id"], "track_b_id": b["id"]},
+                })
 
     # 5. Energy pacing & dancefloor flow analysis
     energies = [int(t.get("energy") or 3) for t in playable]

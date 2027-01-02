@@ -15,7 +15,13 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from .audio_dsp import EDM_STYLE_CATALOG, infer_style_and_drop_from_track, shift_camelot_key
+from .audio_dsp import (
+    EDM_STYLE_CATALOG,
+    compute_timbre_similarity,
+    infer_mix_profile_from_track,
+    infer_style_and_drop_from_track,
+    shift_camelot_key,
+)
 
 
 # =====================================================================
@@ -1001,6 +1007,170 @@ def _build_keyframes_and_steps(
     return kfs, steps, tip, "match_b_then_restore"
 
 
+def _optimize_mix_window(
+    track_a: Dict[str, Any],
+    track_b: Dict[str, Any],
+    transition_bars: int,
+    anchor_mode: str,
+    bar_ms_a: float,
+    bar_ms_b: float,
+    first_a_ms: int,
+    first_b_ms: int,
+    dur_a_ms: float,
+    dur_b_ms: float,
+    harmony: Dict[str, Any],
+    default_a_ms: int,
+    default_b_ms: int,
+    default_bar_a: int,
+    default_bar_b: int,
+) -> Dict[str, Any]:
+    """Plan A Sliding-Window Dual-Track Mix-Zone Optimizer.
+
+    Evaluates overlapping 4-bar blocks of Track A (Mix-Out) and Track B (Mix-In)
+    using HPSS vocal activity, percussive kick presence, melodic density, and 5D timbre similarity.
+    Minimizes vocal-on-vocal clash while preserving clean dancefloor groove & musical phrasing.
+    """
+    mp_a = infer_mix_profile_from_track(track_a)
+    mp_b = infer_mix_profile_from_track(track_b)
+    bars_a = mp_a.get("bars") or []
+    bars_b = mp_b.get("bars") or []
+    timbre_sim, timbre_lbl = compute_timbre_similarity(mp_a, mp_b)
+    mood_a = str((mp_a.get("timbre") or {}).get("mood_tag") or "均衡")
+    mood_b = str((mp_b.get("timbre") or {}).get("mood_tag") or "均衡")
+
+    k_blocks = max(1, int(round(transition_bars / 4.0)))
+    key_ok = bool(harmony.get("compatible", True))
+
+    def _eval_pair(idx_a: int, idx_b: int) -> Tuple[float, float, float]:
+        """Return (score, vocal_clash_0_1, melody_clash_0_1) for overlapping k_blocks."""
+        if not bars_a or not bars_b:
+            return 75.0, 0.0, 0.0
+        v_clash_sum = 0.0
+        m_clash_sum = 0.0
+        w_sum = 0.0
+        groove_ok_cnt = 0
+        # Weight middle of blend heaviest where CH1 and CH2 are both loud
+        for j in range(k_blocks):
+            ba = bars_a[min(len(bars_a) - 1, idx_a + j)]
+            bb = bars_b[min(len(bars_b) - 1, idx_b + j)]
+            u = (j + 0.5) / max(1, k_blocks)
+            blend_w = 0.65 + 0.70 * (1.0 - abs(2.0 * u - 1.0))  # peak 1.35 at center
+            va = float(ba.get("vocal") or 0.0)
+            vb = float(bb.get("vocal") or 0.0)
+            ma = float(ba.get("melody") or 0.0)
+            mb = float(bb.get("melody") or 0.0)
+            ka = float(ba.get("kick") or 0.5)
+            kb = float(bb.get("kick") or 0.5)
+
+            v_clash_sum += (va * vb) * blend_w
+            m_clash_sum += (ma * mb) * blend_w
+            w_sum += blend_w
+            if max(ka, kb) >= 0.42:
+                groove_ok_cnt += 1
+
+        v_clash = min(1.0, v_clash_sum / max(1e-6, w_sum))
+        m_clash = min(1.0, m_clash_sum / max(1e-6, w_sum))
+
+        # Vocal handoff gold bonus: A vocal quiet in 2nd half & B vocal quiet in 1st half, then B blooms!
+        b_first_v = float(bars_b[min(len(bars_b) - 1, idx_b)].get("vocal") or 0.0)
+        a_last_v = float(bars_a[min(len(bars_a) - 1, idx_a + k_blocks - 1)].get("vocal") or 0.0)
+        b_after_v = float(bars_b[min(len(bars_b) - 1, idx_b + k_blocks)].get("vocal") or 0.0) if (idx_b + k_blocks) < len(bars_b) else 0.0
+        handoff_bonus = 0.0
+        if b_first_v < 0.36 and a_last_v < 0.38:
+            handoff_bonus += 10.0
+        if b_first_v < 0.36 and b_after_v >= 0.46:
+            handoff_bonus += 6.0  # B starts singing right as A exits!
+
+        groove_ratio = groove_ok_cnt / max(1, k_blocks)
+        groove_bonus = 0.0 if anchor_mode == "breakdown_blend" else (groove_ratio * 8.0)
+
+        score = 88.0 - (v_clash * 68.0) - (m_clash * (10.0 if key_ok else 32.0)) + handoff_bonus + groove_bonus
+        return score, v_clash, m_clash
+
+    # Map default anchor ms to nearest 4-bar block index
+    def_idx_a = max(0, min(max(0, len(bars_a) - k_blocks), int(round((default_bar_a - 1) / 4.0)))) if bars_a else 0
+    def_idx_b = max(0, min(max(0, len(bars_b) - k_blocks), int(round((default_bar_b - 1) / 4.0)))) if bars_b else 0
+
+    base_score, base_vc, base_mc = _eval_pair(def_idx_a, def_idx_b)
+    best_idx_a, best_idx_b = def_idx_a, def_idx_b
+    best_score, best_vc, best_mc = base_score, base_vc, base_mc
+    shifted = False
+
+    # Allow intelligent sliding-window shift for phrasing blends (keep Drop-Align / Echo-Slam pinned to Drop!)
+    allow_shift = anchor_mode in ("outro_to_drop", "breakdown_blend", "double_drop") and len(bars_a) > k_blocks + 1 and len(bars_b) > k_blocks + 1
+    if allow_shift:
+        # Search candidate Mix-Out blocks in back 50% of A, Mix-In blocks in front 45% of B
+        min_a = max(0, int(len(bars_a) * 0.48))
+        max_a = max(min_a, len(bars_a) - k_blocks)
+        max_b = max(0, min(len(bars_b) - k_blocks, int(len(bars_b) * 0.45)))
+
+        # Only consider candidates aligned to 4-bar boundaries; add slight anchor proximity bias
+        for ia in range(min_a, max_a + 1):
+            for ib in range(0, max_b + 1):
+                sc, vc, mc = _eval_pair(ia, ib)
+                # Gentle proximity reward to natural anchor so we only shift when truly cleaner!
+                dist_pen = min(8.0, abs(ia - def_idx_a) * 1.1 + abs(ib - def_idx_b) * 1.1)
+                adj = sc - dist_pen
+                if adj > (best_score + 6.5 if not shifted else best_score):
+                    best_score = adj
+                    best_idx_a, best_idx_b = ia, ib
+                    best_vc, best_mc = vc, mc
+                    shifted = (ia != def_idx_a or ib != def_idx_b)
+
+    if shifted and bars_a and bars_b:
+        opt_a_ms = int(bars_a[best_idx_a]["start_ms"])
+        opt_bar_a = int(bars_a[best_idx_a]["start_bar"])
+        opt_b_ms = int(bars_b[best_idx_b]["start_ms"])
+        opt_bar_b = int(bars_b[best_idx_b]["start_bar"])
+        # Keep safe margins
+        opt_a_ms = max(first_a_ms, min(int(dur_a_ms - transition_bars * bar_ms_a - 500), opt_a_ms))
+        opt_b_ms = max(first_b_ms, min(int(dur_b_ms - transition_bars * bar_ms_b - 500), opt_b_ms))
+    else:
+        opt_a_ms, opt_bar_a = default_a_ms, default_bar_a
+        opt_b_ms, opt_bar_b = default_b_ms, default_bar_b
+
+    vocal_clash_pct = int(round(best_vc * 100.0))
+    melody_clash_pct = int(round(best_mc * 100.0))
+    # Overall mix quality combines vocal safety + harmony + timbre similarity
+    mix_quality = int(round(
+        max(25.0, min(99.0, 0.45 * (100.0 - vocal_clash_pct) + 0.30 * (95.0 if key_ok else 58.0) + 0.25 * timbre_sim))
+    ))
+
+    if vocal_clash_pct <= 14:
+        vocal_status_zh = f"零人声打架 ({vocal_clash_pct}%)"
+        vocal_level = "ok"
+    elif vocal_clash_pct <= 36:
+        vocal_status_zh = f"轻度人声重叠 ({vocal_clash_pct}%)，建议微收 A 中频"
+        vocal_level = "warn"
+    else:
+        vocal_status_zh = f"人声重叠较高 ({vocal_clash_pct}%)，强烈建议用中频挖槽或 Echo Out"
+        vocal_level = "clash"
+
+    if shifted:
+        summary_zh = f"✨ 滑窗防撞优化：已将接点微调至 A Bar {opt_bar_a} → B Bar {opt_bar_b}（{vocal_status_zh} · {mood_a}→{mood_b} {timbre_lbl}）"
+    else:
+        summary_zh = f"🎯 叠轨声学评估：{vocal_status_zh} · {mood_a}→{mood_b} · {timbre_lbl}"
+
+    return {
+        "mix_start_a_ms": opt_a_ms,
+        "bar_a": opt_bar_a,
+        "cue_in_b_ms": opt_b_ms,
+        "bar_b": opt_bar_b,
+        "shifted": shifted,
+        "vocal_clash_pct": vocal_clash_pct,
+        "vocal_level": vocal_level,
+        "vocal_status_zh": vocal_status_zh,
+        "melody_clash_pct": melody_clash_pct,
+        "timbre_similarity_pct": timbre_sim,
+        "timbre_label_zh": timbre_lbl,
+        "mood_a": mood_a,
+        "mood_b": mood_b,
+        "mix_quality_score": mix_quality,
+        "summary_zh": summary_zh,
+        "profile_source": mp_a.get("source") or "inferred",
+    }
+
+
 def _best_rate_to_target(raw_bpm: float, target_bpm: float) -> Tuple[float, float, str, bool]:
     b = max(45.0, float(raw_bpm or 124.0))
     t = max(45.0, float(target_bpm))
@@ -1265,6 +1435,32 @@ def build_mix_plan(
     if mix_start_a_ms > max_start_a:
         mix_start_a_ms, bar_a = _snap_ms_to_bar(max_start_a, first_a_ms, bar_ms_a, dur_a_ms)
 
+    # Plan A: Run Sliding-Window Dual-Track Vocal-Clash & Timbre Mix-Zone Optimizer!
+    smart_mix_audit = _optimize_mix_window(
+        track_a,
+        track_b,
+        transition_bars,
+        anchor_mode,
+        bar_ms_a,
+        bar_ms_b_nat,
+        first_a_ms,
+        first_b_ms,
+        dur_a_ms,
+        dur_b_ms,
+        harmony,
+        mix_start_a_ms,
+        cue_in_b_ms,
+        bar_a,
+        bar_b,
+    )
+    if smart_mix_audit["shifted"]:
+        mix_start_a_ms = smart_mix_audit["mix_start_a_ms"]
+        bar_a = smart_mix_audit["bar_a"]
+        cue_in_b_ms = smart_mix_audit["cue_in_b_ms"]
+        bar_b = smart_mix_audit["bar_b"]
+        anchor_a_label = f"✨ 智能防撞出点 Bar {bar_a}"
+        anchor_b_label = f"✨ 智能防撞进点 Bar {bar_b}"
+
     # Give 4 bars of lead-in (or 2 bars for >=16-bar blends) so the user visibly watches the Tempo Fader slide into sync!
     lead_in_bars = 2 if transition_bars >= 16 else 4
     if mix_start_a_ms < first_a_ms + lead_in_bars * bar_ms_a:
@@ -1300,6 +1496,7 @@ def build_mix_plan(
         "reason_zh": rec_reason,
         "bpm_sync": bpm_sync,
         "harmony": harmony,
+        "smart_mix_audit": smart_mix_audit,
         "bar_duration_ms": round(bar_ms_a / max(0.5, rate_a), 2),
         "transition_bars": transition_bars,
         "transition_duration_ms": int(round(trans_wall_ms / max(0.5, rate_a))),

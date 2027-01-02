@@ -80,6 +80,7 @@ def init_db() -> None:
                 phrases_json TEXT NOT NULL DEFAULT '[]',
                 edm_style TEXT NOT NULL DEFAULT '',
                 drop_profile_json TEXT NOT NULL DEFAULT '{}',
+                mix_profile_json TEXT NOT NULL DEFAULT '{}',
                 original_file_path TEXT NOT NULL DEFAULT '',
                 original_bpm REAL NOT NULL DEFAULT 0,
                 original_camelot TEXT NOT NULL DEFAULT '',
@@ -123,6 +124,7 @@ def init_db() -> None:
             ("phrases_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("edm_style", "TEXT NOT NULL DEFAULT ''"),
             ("drop_profile_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("mix_profile_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("original_file_path", "TEXT NOT NULL DEFAULT ''"),
             ("original_bpm", "REAL NOT NULL DEFAULT 0"),
             ("original_camelot", "TEXT NOT NULL DEFAULT ''"),
@@ -152,6 +154,7 @@ def _row_to_track(row: sqlite3.Row) -> Dict[str, Any]:
         ("cues_json", "cues", []),
         ("phrases_json", "phrases", []),
         ("drop_profile_json", "drop_profile", {}),
+        ("mix_profile_json", "mix_profile", {}),
     ):
         raw = d.pop(json_field, None)
         try:
@@ -284,6 +287,7 @@ def upsert_track(data: Dict[str, Any], playlist_id: Optional[str] = None) -> Dic
         cues_json = json.dumps(merged.get("cues") or [], ensure_ascii=False)
         phrases_json = json.dumps(merged.get("phrases") or [], ensure_ascii=False)
         drop_profile_json = json.dumps(merged.get("drop_profile") or {}, ensure_ascii=False)
+        mix_profile_json = json.dumps(merged.get("mix_profile") or {}, ensure_ascii=False)
 
         conn.execute(
             """
@@ -293,7 +297,7 @@ def upsert_track(data: Dict[str, Any], playlist_id: Optional[str] = None) -> Dic
                 codec, sample_rate, sample_depth, bitrate, duration, bpm, first_beat_ms,
                 musical_key, camelot, artwork_file, source_url, match_status, match_score,
                 analyzed, waveform_ui_json, cues_json, phrases_json,
-                edm_style, drop_profile_json,
+                edm_style, drop_profile_json, mix_profile_json,
                 original_file_path, original_bpm, original_camelot, original_musical_key,
                 transpose_semitones, transpose_mode,
                 created_at, updated_at
@@ -303,7 +307,7 @@ def upsert_track(data: Dict[str, Any], playlist_id: Optional[str] = None) -> Dic
                 ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?,
-                ?, ?,
+                ?, ?, ?,
                 ?, ?, ?, ?,
                 ?, ?,
                 ?, ?
@@ -343,6 +347,7 @@ def upsert_track(data: Dict[str, Any], playlist_id: Optional[str] = None) -> Dic
                 phrases_json=excluded.phrases_json,
                 edm_style=excluded.edm_style,
                 drop_profile_json=excluded.drop_profile_json,
+                mix_profile_json=excluded.mix_profile_json,
                 original_file_path=excluded.original_file_path,
                 original_bpm=excluded.original_bpm,
                 original_camelot=excluded.original_camelot,
@@ -387,6 +392,7 @@ def upsert_track(data: Dict[str, Any], playlist_id: Optional[str] = None) -> Dic
                 phrases_json,
                 str(merged.get("edm_style") or ""),
                 drop_profile_json,
+                mix_profile_json,
                 str(merged.get("original_file_path") or ""),
                 float(merged.get("original_bpm") or 0),
                 str(merged.get("original_camelot") or ""),
