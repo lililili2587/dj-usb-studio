@@ -201,6 +201,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         NSApp.mainMenu = mainMenu
     }
 
+    private func loadMainURLFresh() {
+        let cacheTypes: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+        WKWebsiteDataStore.default().removeData(ofTypes: cacheTypes, modifiedSince: Date(timeIntervalSince1970: 0)) {
+            let req = URLRequest(url: self.hostURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+            self.webView.load(req)
+        }
+    }
+
     @objc private func reloadWebView() {
         DispatchQueue.global(qos: .userInitiated).async {
             self.ensureBackendAndLoad()
@@ -264,7 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
 
         DispatchQueue.main.async {
             if ready {
-                self.webView.load(URLRequest(url: self.hostURL))
+                self.loadMainURLFresh()
             } else {
                 let errHtml = """
                 <!doctype html><html><head><meta charset="utf-8"><style>

@@ -82,6 +82,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def _disable_ui_asset_cache(request: Request, call_next):
+    """Prevent macOS WKWebView / Chrome from serving stale cached JS/CSS/HTML after app updates."""
+    response = await call_next(request)
+    p = request.url.path
+    if p == "/" or p.endswith((".html", ".js", ".css")):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
 # Background job registry (analysis & USB export progress)
 JOBS: Dict[str, Dict[str, Any]] = {}
 SYNC_STATE: Dict[str, Any] = {"revision": 0, "last_event": None}
