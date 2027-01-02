@@ -202,7 +202,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     }
 
     @objc private func reloadWebView() {
-        webView.load(URLRequest(url: hostURL))
+        DispatchQueue.global(qos: .userInitiated).async {
+            self.ensureBackendAndLoad()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let nsErr = error as NSError
+        // Ignore user-cancelled navigations (-999); auto-recover if local backend restarted or died
+        if nsErr.code == NSURLErrorCancelled { return }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.5) {
+            self.ensureBackendAndLoad()
+        }
     }
 
     private func showLoadingSplash() {
@@ -293,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         let extraPath = "\(projDir)/.venv/bin:\(home)/.pyenv/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         env["PATH"] = extraPath + (env["PATH"].map { ":\($0)" } ?? "")
         env["NO_PROXY"] = "127.0.0.1,localhost"
+        env["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
         proc.environment = env
 
         if let h = logHandle {

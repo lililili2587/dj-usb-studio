@@ -1,40 +1,42 @@
 """Plan B: Local Demucs v4 (htdemucs) 4-Stem Separation Engine for DJ USB Studio.
 
-Runs 100% locally on Apple Silicon MPS GPU, NVIDIA CUDA, or CPU.
-Gracefully degrades to Plan A (STFT-HPSS) when `torch` or `demucs` is not installed.
+Runs 100% locally in an ISOLATED child Python subprocess (`python -m backend.stem_engine --worker`)
+so Apple Metal (MPS) / CUDA / PyTorch native assertions or GPU memory spikes can NEVER crash
+the main FastAPI desktop server, and 100% of GPU memory is reclaimed immediately after separation.
 
-Outputs per separated track:
-1. Real 4-stem (`drums`, `bass`, `other`, `vocals`) per-4-bar acoustic density map
-   (`mix_profile` with `source="demucs"`), upgrading vocal-clash avoidance & timbre accuracy.
-2. Compact DJ-ready stereo streams in `data/stems/<track_id>/`:
-   - `instrumental.m4a` (drums + bass + other, 100% vocal removed)
-   - `vocals.m4a` (isolated acapella stem)
-   for zero-drift WebKit/Chrome real-time Vocal Mute & Acapella mixing preview.
+If MPS/CUDA ever aborts (e.g. concurrent Metal GPU pressure from Ollama), the engine automatically
+falls back to a clean CPU child subprocess so separation completes reliably without error.
 """
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
+import json
 import math
+import os
 import subprocess
-import threading
+import sys
+import tempfile
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
 
 from .audio_dsp import _classify_timbre_mood, find_ffmpeg
 from .db import STEMS_CACHE_DIR, ensure_data_dirs
 
-_MODEL_LOCK = threading.Lock()
-_CACHED_MODEL: Any = None
-_CACHED_DEVICE: str = ""
-_CACHED_MODEL_NAME: str = "htdemucs"
+_MODEL_NAME: str = "htdemucs"
+_CACHED_STATUS: Optional[Dict[str, Any]] = None
 
 
 def get_stem_engine_status() -> Dict[str, Any]:
-    """Check whether local PyTorch + Demucs v4 is available and which accelerator will be used."""
+    """Check whether local PyTorch + Demucs v4 is available without keeping PyTorch loaded in server memory."""
+    global _CACHED_STATUS
+    if _CACHED_STATUS is not None:
+        return dict(_CACHED_STATUS)
+
     has_torch = importlib.util.find_spec("torch") is not None
     has_demucs = importlib.util.find_spec("demucs") is not None
     if not (has_torch and has_demucs):
@@ -43,37 +45,50 @@ def get_stem_engine_status() -> Dict[str, Any]:
             missing.append("torch")
         if not has_demucs:
             missing.append("demucs")
-        return {
+        _CACHED_STATUS = {
             "available": False,
             "device": "none",
             "device_label": "未安装 Demucs",
-            "model": _CACHED_MODEL_NAME,
+            "model": _MODEL_NAME,
             "missing": missing,
             "install_hint": "pip install demucs",
         }
+        return dict(_CACHED_STATUS)
 
     device = "cpu"
     device_label = "CPU"
     try:
-        import torch
-
-        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-            device = "mps"
-            device_label = "Apple Metal GPU (MPS)"
-        elif torch.cuda.is_available():
-            device = "cuda"
-            device_label = f"NVIDIA CUDA ({torch.cuda.get_device_name(0)})"
+        # Lightweight probe in a short subprocess so main FastAPI process stays lean & Metal-free
+        probe = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import torch, json; "
+                "d = 'mps' if (hasattr(torch.backends,'mps') and torch.backends.mps.is_available()) "
+                "else ('cuda' if torch.cuda.is_available() else 'cpu'); "
+                "lbl = 'Apple Metal GPU (MPS)' if d=='mps' else (f'NVIDIA CUDA ({torch.cuda.get_device_name(0)})' if d=='cuda' else 'CPU'); "
+                "print(json.dumps({'device': d, 'device_label': lbl}))",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=12,
+        )
+        if probe.returncode == 0 and probe.stdout.strip():
+            info = json.loads(probe.stdout.strip().splitlines()[-1])
+            device = str(info.get("device") or "cpu")
+            device_label = str(info.get("device_label") or "CPU")
     except Exception:
         pass
 
-    return {
+    _CACHED_STATUS = {
         "available": True,
         "device": device,
         "device_label": device_label,
-        "model": _CACHED_MODEL_NAME,
+        "model": _MODEL_NAME,
         "missing": [],
         "install_hint": "",
     }
+    return dict(_CACHED_STATUS)
 
 
 def get_track_stem_paths(track_id: str) -> Dict[str, Path]:
@@ -91,32 +106,6 @@ def track_has_stems(track_id: str) -> bool:
         return False
     paths = get_track_stem_paths(track_id)
     return paths["instrumental"].is_file() and paths["vocals"].is_file()
-
-
-def _load_demucs_model(model_name: str = "htdemucs") -> Tuple[Any, str]:
-    """Thread-safe singleton loader for Demucs v4 htdemucs on the best local accelerator."""
-    global _CACHED_MODEL, _CACHED_DEVICE, _CACHED_MODEL_NAME
-    with _MODEL_LOCK:
-        if _CACHED_MODEL is not None and _CACHED_MODEL_NAME == model_name:
-            return _CACHED_MODEL, _CACHED_DEVICE
-
-        import torch
-        from demucs.pretrained import get_model
-
-        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-            device = "mps"
-        elif torch.cuda.is_available():
-            device = "cuda"
-        else:
-            device = "cpu"
-
-        model = get_model(model_name)
-        model.to(device)
-        model.eval()
-        _CACHED_MODEL = model
-        _CACHED_DEVICE = device
-        _CACHED_MODEL_NAME = model_name
-        return model, device
 
 
 def _decode_stereo_pcm(file_path: str, sr: int = 44100) -> np.ndarray:
@@ -146,8 +135,7 @@ def _decode_stereo_pcm(file_path: str, sr: int = 44100) -> np.ndarray:
     n_frames = len(raw) // 2
     if n_frames < sr:
         raise RuntimeError("音频时长不足 1 秒，无法分轨。")
-    stereo = raw[: n_frames * 2].reshape(n_frames, 2).T.copy()
-    return stereo
+    return raw[: n_frames * 2].reshape(n_frames, 2).T.copy()
 
 
 def _encode_stereo_m4a(stereo: np.ndarray, sr: int, dest_path: Path, bitrate: str = "192k") -> None:
@@ -212,7 +200,6 @@ def compute_mix_profile_from_stems(
     total_bars = max(4, int(math.floor(max(bar_sec, duration_sec - start_sec) / bar_sec)))
     bar_unit = 4
 
-    # Compute chunk RMS per 4-bar block
     raw_blocks: List[Dict[str, float]] = []
     for b_idx in range(0, total_bars, bar_unit):
         t0 = start_sec + b_idx * bar_sec
@@ -234,7 +221,6 @@ def compute_mix_profile_from_stems(
         o_rms = float(np.sqrt(np.mean(o_seg * o_seg) + 1e-12))
         f_rms = float(np.sqrt(np.mean(f_seg * f_seg) + 1e-12))
 
-        # Vocal peak burstiness (short 250ms windows) prevents brief ad-lib from inflating a whole 4-bar block
         step_w = max(1, int(sr * 0.25))
         if len(v_seg) >= step_w * 2:
             n_sub = len(v_seg) // step_w
@@ -243,7 +229,6 @@ def compute_mix_profile_from_stems(
         else:
             v_active_cov = 1.0 if v_rms > max(0.012, f_rms * 0.14) else 0.0
 
-        # Brightness proxy from high-frequency first-difference energy of (other + drums)
         hi_sig = o_seg + 0.5 * d_seg
         diff_rms = float(np.sqrt(np.mean(np.diff(hi_sig) ** 2) + 1e-12)) if len(hi_sig) > 2 else 0.0
         bright_raw = diff_rms / max(1e-5, f_rms)
@@ -283,11 +268,9 @@ def compute_mix_profile_from_stems(
 
     bars_list: List[Dict[str, Any]] = []
     for blk in raw_blocks:
-        # True Demucs vocal activity combines absolute vocal loudness vs track loudness AND coverage ratio
         v_rel_track = blk["v_rms"] / max(0.022, p90_f * 0.42)
         v_rel_self = blk["v_rms"] / p92_v
         v_score = float(np.clip((0.58 * v_rel_track + 0.42 * v_rel_self) * (0.28 + 0.72 * blk["v_cov"]), 0.0, 1.0))
-        # Suppress residual bleed in pure instrumental tracks (demucs vocal floor < 0.012 RMS)
         if blk["v_rms"] < max(0.010, p90_f * 0.055):
             v_score *= 0.25
 
@@ -309,7 +292,6 @@ def compute_mix_profile_from_stems(
             }
         )
 
-    # Contiguous real-Demucs vocal windows (threshold 0.38 is super accurate on isolated vocals!)
     vocal_windows: List[List[int]] = []
     for blk in bars_list:
         if blk["vocal"] >= 0.38:
@@ -326,7 +308,6 @@ def compute_mix_profile_from_stems(
         else:
             break
 
-    # Upgrade 5D timbre fingerprint with true stem energy ratios
     tot_e = float(
         np.mean(d_mono[:n_samples] ** 2)
         + np.mean(b_mono[:n_samples] ** 2)
@@ -349,7 +330,7 @@ def compute_mix_profile_from_stems(
 
     return {
         "source": "demucs",
-        "model": _CACHED_MODEL_NAME,
+        "model": _MODEL_NAME,
         "bar_unit": bar_unit,
         "bars": bars_list,
         "vocal_windows_ms": vocal_windows,
@@ -373,44 +354,31 @@ def compute_mix_profile_from_stems(
     }
 
 
-def separate_track_stems(
-    track: Dict[str, Any],
-    save_audio: bool = True,
-    progress_cb: Optional[Callable[[str], None]] = None,
+def _run_separation_in_this_process(
+    file_path: str,
+    track_id: str,
+    stems_dir: Path,
+    bpm: float,
+    first_beat_ms: int,
+    save_audio: bool,
+    device: str,
+    existing_timbre: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Run local Demucs v4 (`htdemucs`) separation on a track, save instrumental/vocal streams & return upgraded mix_profile."""
-    status = get_stem_engine_status()
-    if not status["available"]:
-        raise RuntimeError(
-            f"本地未安装 Demucs 分轨引擎（缺少 {', '.join(status['missing'])}）。"
-            f"请在终端执行：{status['install_hint']}"
-        )
+    """Executed ONLY inside the isolated child worker subprocess (main thread)."""
+    import torch
+    from demucs.apply import apply_model
+    from demucs.pretrained import get_model
 
-    file_path = str(track.get("file_path") or "").strip()
-    if not file_path or not Path(file_path).is_file():
-        raise FileNotFoundError("找不到该曲目的本地音频文件。")
-
-    ensure_data_dirs()
     t_start = time.time()
-
-    if progress_cb:
-        progress_cb(f"正在加载 htdemucs ({status['device_label']})…")
-    model, device = _load_demucs_model(_CACHED_MODEL_NAME)
+    model = get_model(_MODEL_NAME)
+    model.to(device)
+    model.eval()
     sr = int(getattr(model, "samplerate", 44100) or 44100)
 
-    if progress_cb:
-        progress_cb("正在解码立体声波形…")
     stereo = _decode_stereo_pcm(file_path, sr=sr)
     duration_sec = stereo.shape[1] / float(sr)
 
-    import torch
-    from demucs.apply import apply_model
-
-    if progress_cb:
-        progress_cb(f"正在 GPU 四分轨分离（{int(duration_sec)}s 音频）…")
-
-    wav = torch.from_numpy(stereo).unsqueeze(0).to(device)  # (1, 2, N)
-    # Normalize as recommended by Demucs apply pipeline for best separation SNR
+    wav = torch.from_numpy(stereo).unsqueeze(0).to(device)
     ref = wav.mean(dim=1)
     ref_mean = ref.mean()
     ref_std = ref.std().clamp_min(1e-5)
@@ -431,12 +399,9 @@ def separate_track_stems(
         elif device == "cuda":
             torch.cuda.synchronize()
 
-    # sources shape: (1, 4, 2, N), model.sources order: ['drums', 'bass', 'other', 'vocals']
     src_names = list(getattr(model, "sources", ["drums", "bass", "other", "vocals"]))
-    stem_map: Dict[str, np.ndarray] = {}
     stems_np = sources[0].detach().cpu().numpy()
-    for idx, sname in enumerate(src_names):
-        stem_map[sname] = stems_np[idx]
+    stem_map = {sname: stems_np[idx] for idx, sname in enumerate(src_names)}
 
     drums = stem_map["drums"]
     bass = stem_map["bass"]
@@ -444,34 +409,129 @@ def separate_track_stems(
     vocals = stem_map["vocals"]
     instrumental = drums + bass + other
 
+    out_dir = stems_dir / Path(track_id).name
     if save_audio:
-        if progress_cb:
-            progress_cb("正在写入去人声伴奏与纯人声缓存…")
-        paths = get_track_stem_paths(track["id"])
-        _encode_stereo_m4a(instrumental, sr, paths["instrumental"], bitrate="192k")
-        _encode_stereo_m4a(vocals, sr, paths["vocals"], bitrate="192k")
+        _encode_stereo_m4a(instrumental, sr, out_dir / "instrumental.m4a", bitrate="192k")
+        _encode_stereo_m4a(vocals, sr, out_dir / "vocals.m4a", bitrate="192k")
 
-    if progress_cb:
-        progress_cb("正在计算真四分轨人声热区与音色画像…")
-    existing_timbre = (track.get("mix_profile") or {}).get("timbre") if isinstance(track.get("mix_profile"), dict) else None
     mix_profile = compute_mix_profile_from_stems(
         drums=drums,
         bass=bass,
         other=other,
         vocals=vocals,
         sr=sr,
-        bpm=float(track.get("bpm") or 120.0),
-        first_beat_ms=int(track.get("first_beat_ms") or 0),
+        bpm=bpm,
+        first_beat_ms=first_beat_ms,
         duration_sec=duration_sec,
         existing_timbre=existing_timbre,
     )
 
-    elapsed = round(time.time() - t_start, 2)
     return {
         "ok": True,
-        "track_id": track["id"],
+        "track_id": track_id,
         "device": device,
-        "elapsed_sec": elapsed,
-        "stems_ready": save_audio and track_has_stems(track["id"]),
+        "elapsed_sec": round(time.time() - t_start, 2),
+        "stems_ready": bool(save_audio and (out_dir / "instrumental.m4a").is_file() and (out_dir / "vocals.m4a").is_file()),
         "mix_profile": mix_profile,
     }
+
+
+def _invoke_worker_subprocess(payload: Dict[str, Any], device: str, timeout: float = 420.0) -> Dict[str, Any]:
+    """Spawn isolated `python -m backend.stem_engine --worker` so native GPU crashes can NEVER take down the server."""
+    project_root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as td:
+        req_file = Path(td) / "req.json"
+        res_file = Path(td) / "res.json"
+        req_payload = {**payload, "device": device}
+        req_file.write_text(json.dumps(req_payload, ensure_ascii=False), encoding="utf-8")
+
+        env = os.environ.copy()
+        env["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
+        env["OMP_NUM_THREADS"] = str(max(2, min(8, (os.cpu_count() or 4))))
+
+        proc = subprocess.run(
+            [sys.executable, "-m", "backend.stem_engine", "--worker", str(req_file), str(res_file)],
+            cwd=str(project_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if proc.returncode != 0 or not res_file.is_file():
+            err_tail = (proc.stderr or proc.stdout or "").strip()[-320:]
+            raise RuntimeError(f"Demucs worker ({device}) exited with code {proc.returncode}: {err_tail}")
+        return json.loads(res_file.read_text(encoding="utf-8"))
+
+
+def separate_track_stems(
+    track: Dict[str, Any],
+    save_audio: bool = True,
+    progress_cb: Optional[Callable[[str], None]] = None,
+) -> Dict[str, Any]:
+    """Run local Demucs v4 separation in an isolated subprocess with automatic GPU -> CPU crash fallback."""
+    status = get_stem_engine_status()
+    if not status["available"]:
+        raise RuntimeError(
+            f"本地未安装 Demucs 分轨引擎（缺少 {', '.join(status['missing'])}）。"
+            f"请在终端执行：{status['install_hint']}"
+        )
+
+    file_path = str(track.get("file_path") or "").strip()
+    if not file_path or not Path(file_path).is_file():
+        raise FileNotFoundError("找不到该曲目的本地音频文件。")
+
+    ensure_data_dirs()
+    existing_timbre = (track.get("mix_profile") or {}).get("timbre") if isinstance(track.get("mix_profile"), dict) else None
+
+    payload = {
+        "file_path": file_path,
+        "track_id": str(track["id"]),
+        "stems_dir": str(STEMS_CACHE_DIR),
+        "bpm": float(track.get("bpm") or 120.0),
+        "first_beat_ms": int(track.get("first_beat_ms") or 0),
+        "save_audio": bool(save_audio),
+        "existing_timbre": existing_timbre,
+    }
+
+    preferred = status["device"]
+    devices_to_try = [preferred, "cpu"] if preferred in ("mps", "cuda") else ["cpu"]
+    last_err: Optional[Exception] = None
+
+    for idx, dev in enumerate(devices_to_try):
+        if progress_cb:
+            if idx == 0:
+                progress_cb(f"独立进程四分轨中（{status['device_label'] if dev == preferred else 'CPU'}）…")
+            else:
+                progress_cb("GPU 显存/Metal 繁忙，自动切换 CPU 稳定分轨中…")
+        try:
+            return _invoke_worker_subprocess(payload, device=dev)
+        except Exception as exc:
+            last_err = exc
+            continue
+
+    raise RuntimeError(f"Demucs 分轨失败：{last_err}")
+
+
+def _cli_worker_main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--worker", nargs=2, metavar=("REQ_JSON", "RES_JSON"))
+    args = parser.parse_args()
+    if not args.worker:
+        return
+    req_path, res_path = Path(args.worker[0]), Path(args.worker[1])
+    req = json.loads(req_path.read_text(encoding="utf-8"))
+    out = _run_separation_in_this_process(
+        file_path=str(req["file_path"]),
+        track_id=str(req["track_id"]),
+        stems_dir=Path(req["stems_dir"]),
+        bpm=float(req.get("bpm") or 120.0),
+        first_beat_ms=int(req.get("first_beat_ms") or 0),
+        save_audio=bool(req.get("save_audio", True)),
+        device=str(req.get("device") or "cpu"),
+        existing_timbre=req.get("existing_timbre"),
+    )
+    res_path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    _cli_worker_main()
