@@ -3049,13 +3049,21 @@ input, textarea, select {
 .ai-model-label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 12px;
   color: var(--label-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ai-model-label span {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ai-model-select {
   height: 30px;
+  width: auto;
   min-width: 190px;
   padding: 0 10px;
   font-size: 12px;
