@@ -27,7 +27,9 @@
     targetBpm: 0,
     targetBpmUserPinned: false,
     targetBpmTolerance: 8,
-    stemEngine: { available: false, device: 'none', device_label: '', install_hint: '' }
+    stemEngine: { available: false, device: 'none', device_label: '', install_hint: '' },
+    aiDirector: { available: false, models: [], default_model: '', reason: '' },
+    aiCurateResult: null
   };
 
   const STYLE_META_MAP = {
@@ -1000,6 +1002,9 @@
       const muteBBtn = audit?.stems_ready_b
         ? `<button class="coach-stem-action ${clashHigh && !audit.stems_ready_a ? 'highlight' : ''}" id="btn-coach-mute-b" type="button" title="切换 Deck B 为去人声伴奏并立即重演衔接">${mixer.decks.b.stemMode === 'instrumental' ? '🔊 B恢复原曲' : '🔇 B去人声混'}</button>`
         : '';
+      const aiCoachBtn = state.aiDirector?.available
+        ? `<button class="coach-stem-action ai-btn" id="btn-coach-ai-pair" type="button" title="调用本机 Ollama (${escapeHtml(state.aiDirector.default_model || 'LLM')}) 为当前 A→B 输出定制化实战衔接点评">🧠 AI 总监点评</button>`
+        : '';
       const summaryTxt = audit?.summary_zh ? audit.summary_zh : (plan.reason_zh || '');
       anchorsEl.innerHTML = `
         <span class="coach-anchor-pill">🅰 <strong>A 切出：</strong>${escapeHtml(dA.anchor_label || 'Outro')} · Bar ${dA.start_bar || 1} (${formatTime((dA.mix_start_ms || 0) / 1000)})${dropATxt}</span>
@@ -1010,8 +1015,58 @@
         ${splitPairBtn}
         ${muteABtn}
         ${muteBBtn}
+        ${aiCoachBtn}
         <span style="color:var(--label-2);">💡 ${escapeHtml(summaryTxt)}</span>
       `;
+      const aiCardEl = document.getElementById('coach-ai-card');
+      if (aiCardEl) aiCardEl.style.display = 'none';
+      document.getElementById('btn-coach-ai-pair')?.addEventListener('click', async () => {
+        const btn = document.getElementById('btn-coach-ai-pair');
+        if (!aiCardEl || !dA.track_id || !dB.track_id) return;
+        const orig = btn?.textContent || '';
+        if (btn) { btn.disabled = true; btn.textContent = '🧠 思考中…'; }
+        aiCardEl.style.display = 'flex';
+        aiCardEl.innerHTML = `<div class="coach-ai-meta">⏳ 正在调用本机 Ollama (${escapeHtml(state.aiDirector.default_model || 'LLM')}) 分析这两首歌的衔接策略…</div>`;
+        try {
+          const res = await api('/api/ai/coach-pair', {
+            method: 'POST',
+            body: JSON.stringify({
+              track_a_id: dA.track_id,
+              track_b_id: dB.track_id,
+              technique: plan.active_technique || 'auto',
+              target_bpm: state.targetBpmLocked && state.targetBpm >= 50 ? state.targetBpm : null,
+              model: document.getElementById('ai-model-select')?.value || state.aiDirector.default_model || ''
+            })
+          });
+          const canApplyTech = res.suggested_technique_id && res.suggested_technique_id !== plan.active_technique;
+          const canApplyMute = (res.use_vocal_mute === 'a' && audit?.stems_ready_a) || (res.use_vocal_mute === 'b' && audit?.stems_ready_b);
+          const applyBtnHtml = (canApplyTech || canApplyMute)
+            ? `<button class="coach-stem-action highlight" id="btn-coach-ai-apply" type="button">✨ 采纳 AI 建议重演（${escapeHtml(res.suggested_technique_name)}${canApplyMute ? ` + Deck ${res.use_vocal_mute.toUpperCase()} 去人声` : ''}）</button>`
+            : '';
+          aiCardEl.innerHTML = `
+            <div class="coach-ai-head">
+              <span class="coach-ai-title">🧠 ${escapeHtml(res.headline_zh)}</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                ${applyBtnHtml}
+                <span class="coach-ai-meta">${escapeHtml(res.model)} · ${res.elapsed_sec}s</span>
+              </div>
+            </div>
+            <div class="coach-ai-body">${escapeHtml(res.why_it_works_zh)}</div>
+            <div class="coach-ai-move">🎛 <strong>实操要点：</strong>${escapeHtml(res.pro_move_zh)}</div>
+          `;
+          document.getElementById('btn-coach-ai-apply')?.addEventListener('click', async () => {
+            if (canApplyMute) await mixer.setDeckStemMode(res.use_vocal_mute, 'instrumental');
+            state.selectedTechnique = res.suggested_technique_id;
+            if (mixer.decks.a.track && mixer.decks.b.track) {
+              await mixer.auditionPairTransition(mixer.decks.a.track, mixer.decks.b.track, { technique: res.suggested_technique_id });
+            }
+          });
+        } catch (err) {
+          aiCardEl.innerHTML = `<div class="coach-ai-meta" style="color:#fda4af;">AI 点评失败：${escapeHtml(err.message)}</div>`;
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = orig; }
+        }
+      });
       document.getElementById('btn-coach-demucs-pair')?.addEventListener('click', () => {
         const ids = [dA.track_id, dB.track_id].filter(Boolean);
         runDemucsStemJob({
@@ -1220,11 +1275,18 @@
     state.mixTechniques = data.mix_techniques || [];
     state.techniquesByStyle = data.techniques_by_style || {};
     state.stemEngine = data.stem_engine || state.stemEngine;
+    state.aiDirector = data.ai_director || state.aiDirector;
     const stemBatchBtn = document.getElementById('btn-stems-batch');
     if (stemBatchBtn) {
       stemBatchBtn.title = state.stemEngine?.available
         ? `使用本机 Demucs v4 (${state.stemEngine.device_label}) 批量四分轨当前歌单：升级真声源人声热区并解锁实时「去人声 / 纯人声」混音`
         : `${state.stemEngine?.install_hint || '本地未安装 Demucs（pip install demucs）'}`;
+    }
+    const aiDirBtn = document.getElementById('btn-ai-director');
+    if (aiDirBtn) {
+      aiDirBtn.title = state.aiDirector?.available
+        ? `连接本机 Ollama (${state.aiDirector.default_model})，智能编排叙事排歌顺序与逐首 DJ 衔接指导`
+        : (state.aiDirector?.reason || '启动本机 Ollama 即可启用离线 AI 音乐总监');
     }
     if (state.activePlaylistId !== 'all' && !state.playlists.some((p) => p.id === state.activePlaylistId)) {
       state.activePlaylistId = 'default';
@@ -1981,6 +2043,186 @@
 
   document.getElementById('btn-stems-batch')?.addEventListener('click', () => {
     runDemucsStemJob({ playlistId: state.activePlaylistId, force: false });
+  });
+
+  // Plan C: Local Ollama AI Music Director Modal
+  function syncAiDirectorModalHeader() {
+    const pill = document.getElementById('ai-status-pill');
+    const sel = document.getElementById('ai-model-select');
+    const runBtn = document.getElementById('btn-ai-run');
+    const st = state.aiDirector || {};
+    if (pill) {
+      pill.classList.toggle('online', Boolean(st.available));
+      pill.classList.toggle('offline', !st.available);
+      pill.textContent = st.available
+        ? `🟢 本地 Ollama 在线（${(st.models || []).length} 个模型就绪 · 100% 离线隐私）`
+        : `🟠 ${st.reason || '未检测到本地 Ollama 服务'}`;
+    }
+    if (sel) {
+      const models = Array.isArray(st.models) ? st.models : [];
+      if (models.length) {
+        const prev = sel.value;
+        sel.innerHTML = models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+        sel.value = models.includes(prev) ? prev : (st.default_model || models[0]);
+        sel.disabled = false;
+      } else {
+        sel.innerHTML = `<option value="">未检测到模型</option>`;
+        sel.disabled = true;
+      }
+    }
+    if (runBtn) runBtn.disabled = !st.available;
+  }
+
+  async function openAiDirectorModal() {
+    const modal = document.getElementById('modal-ai-director');
+    if (!modal) return;
+    modal.classList.add('visible');
+    try {
+      const st = await api('/api/ai/status');
+      state.aiDirector = st;
+    } catch {}
+    syncAiDirectorModalHeader();
+  }
+
+  document.getElementById('btn-ai-director')?.addEventListener('click', openAiDirectorModal);
+
+  document.querySelectorAll('#ai-preset-row [data-ai-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const inp = document.getElementById('ai-brief-input');
+      if (inp) inp.value = btn.getAttribute('data-ai-preset') || '';
+    });
+  });
+
+  document.getElementById('btn-ai-run')?.addEventListener('click', async () => {
+    const runBtn = document.getElementById('btn-ai-run');
+    const resBox = document.getElementById('ai-result-box');
+    const applyBtn = document.getElementById('btn-ai-apply-order');
+    const brief = document.getElementById('ai-brief-input')?.value?.trim() || '';
+    const model = document.getElementById('ai-model-select')?.value || state.aiDirector?.default_model || '';
+
+    if (runBtn) { runBtn.disabled = true; runBtn.textContent = '🧠 正在编排…'; }
+    if (applyBtn) applyBtn.style.display = 'none';
+    if (resBox) {
+      resBox.innerHTML = `<div class="ai-empty-hint">⏳ 本地模型 <strong>${escapeHtml(model)}</strong> 正在综合分析当前歌单的 BPM、Camelot 调性、5D 音色指纹、人声热区与 Demucs 分轨状态，构思演出叙事与逐首衔接方案（约需 5–20 秒）…</div>`;
+    }
+
+    try {
+      const res = await api('/api/ai/curate', {
+        method: 'POST',
+        body: JSON.stringify({
+          playlist_id: state.activePlaylistId,
+          brief,
+          model,
+          target_bpm: state.targetBpmLocked && state.targetBpm >= 50 ? state.targetBpm : null,
+          tolerance_pct: state.targetBpmTolerance || 8
+        })
+      });
+      state.aiCurateResult = res;
+
+      const chaptersHtml = (res.chapters || []).length
+        ? `<div class="ai-chapters-row">${res.chapters.map((c) => `<span class="ai-chapter-pill"><strong>${escapeHtml(c.name)}</strong> (#${c.start_index}–${c.end_index}) · ${escapeHtml(c.vibe)}</span>`).join('')}</div>`
+        : '';
+
+      const orderMap = new Map((res.ordered_preview || []).map((p) => [p.id, p]));
+      const transHtml = (res.transitions || [])
+        .map((tr) => {
+          const pA = orderMap.get(tr.from_id);
+          const pB = orderMap.get(tr.to_id);
+          const stemBadge = tr.stem_tip === 'mute_a_vocal'
+            ? `<span class="pill stem-ready-pill">建议 A 去人声</span>`
+            : tr.stem_tip === 'mute_b_vocal'
+            ? `<span class="pill stem-ready-pill">建议 B 去人声</span>`
+            : '';
+          return `
+            <div class="ai-trans-row">
+              <div class="ai-trans-top">
+                <span class="ai-trans-pair">#${tr.index} ${escapeHtml(tr.from_label)} (${pA?.bpm || '--'}/${escapeHtml(pA?.camelot || '--')}) → #${tr.index + 1} ${escapeHtml(tr.to_label)} (${pB?.bpm || '--'}/${escapeHtml(pB?.camelot || '--')})</span>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span class="pill style-pill">${escapeHtml(tr.technique_name)}</span>
+                  ${stemBadge}
+                  <button class="chip-btn" type="button" data-ai-audition-a="${escapeHtml(tr.from_id)}" data-ai-audition-b="${escapeHtml(tr.to_id)}" data-ai-tech="${escapeHtml(tr.technique_id)}">▶ 听衔接</button>
+                </div>
+              </div>
+              <div class="ai-trans-note">${escapeHtml(tr.commentary_zh)}</div>
+            </div>
+          `;
+        })
+        .join('');
+
+      if (resBox) {
+        resBox.innerHTML = `
+          <div class="ai-result-hero">
+            <div class="ai-result-title">🎧 ${escapeHtml(res.set_title)} <span style="font-size:11px;font-weight:500;color:var(--label-2);">(${escapeHtml(res.model)} · ${res.elapsed_sec}s)</span></div>
+            <div class="ai-result-summary">${escapeHtml(res.narrative_summary)}</div>
+          </div>
+          ${chaptersHtml}
+          <div class="ai-trans-list">${transHtml}</div>
+        `;
+        resBox.querySelectorAll('[data-ai-audition-a]').forEach((b) => {
+          b.addEventListener('click', async () => {
+            const trA = state.tracks.find((x) => x.id === b.getAttribute('data-ai-audition-a'));
+            const trB = state.tracks.find((x) => x.id === b.getAttribute('data-ai-audition-b'));
+            const tech = b.getAttribute('data-ai-tech') || 'auto';
+            if (!trA || !trB) return;
+            document.getElementById('modal-ai-director')?.classList.remove('visible');
+            state.selectedTechnique = tech;
+            try {
+              await mixer.auditionPairTransition(trA, trB, { technique: tech });
+            } catch (e) {
+              showToast(`试听失败：${e.message}`);
+            }
+          });
+        });
+      }
+      if (applyBtn && state.activePlaylistId !== 'all') {
+        applyBtn.style.display = 'inline-flex';
+      }
+    } catch (err) {
+      if (resBox) {
+        resBox.innerHTML = `<div class="ai-empty-hint" style="color:#fda4af;">AI 编排失败：${escapeHtml(err.message)}</div>`;
+      }
+    } finally {
+      if (runBtn) { runBtn.disabled = !state.aiDirector?.available; runBtn.textContent = '✨ 开始 AI 编排'; }
+    }
+  });
+
+  document.getElementById('btn-ai-apply-order')?.addEventListener('click', async () => {
+    const res = state.aiCurateResult;
+    if (!res || !Array.isArray(res.ordered_track_ids) || !res.ordered_track_ids.length) return;
+    if (state.activePlaylistId === 'all') {
+      showToast('请先在左侧选择一个具体歌单再应用顺序');
+      return;
+    }
+    const btn = document.getElementById('btn-ai-apply-order');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在应用顺序…'; }
+    try {
+      await api(`/api/playlists/${encodeURIComponent(state.activePlaylistId)}/reorder`, {
+        method: 'POST',
+        body: JSON.stringify({ track_ids: res.ordered_track_ids })
+      });
+      const writeCues = Boolean(document.getElementById('ai-apply-write-cues')?.checked ?? true);
+      if (writeCues) {
+        await api('/api/setlist/optimize', {
+          method: 'POST',
+          body: JSON.stringify({
+            playlist_id: state.activePlaylistId,
+            reorder: false,
+            fix_octave_bpm: false,
+            remove_duplicates: false,
+            write_all_cues: true,
+            target_bpm: state.targetBpmLocked && state.targetBpm >= 50 ? state.targetBpm : null,
+            tolerance_pct: state.targetBpmTolerance || 8
+          })
+        });
+      }
+      document.getElementById('modal-ai-director')?.classList.remove('visible');
+      await refreshState();
+      showToast(`🧠 已应用 AI 音乐总监方案「${res.set_title}」${writeCues ? '并写入全单 Hot Cue！' : '！'}`, 4200);
+    } catch (err) {
+      showToast(`应用失败：${err.message}`);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '✨ 应用此 AI 排歌方案到当前歌单'; }
+    }
   });
 
   function syncTargetBpmUi() {

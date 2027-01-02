@@ -37,6 +37,7 @@ from .audio_dsp import (
     scan_music_folder,
     shift_camelot_key,
 )
+from .ai_director import coach_pair_with_ai, curate_setlist_with_ai, get_ai_director_status
 from .dj_mix_engine import MIX_TECHNIQUES, build_mix_plan, get_techniques_by_style
 from .metadata_enricher import enrich_track_metadata, needs_enrichment
 from .setlist_doctor import diagnose_setlist, parse_m3u_playlist, parse_rekordbox_xml
@@ -222,6 +223,7 @@ def api_state(playlist_id: str = "default") -> Dict[str, Any]:
         "mix_techniques": list(MIX_TECHNIQUES.values()),
         "techniques_by_style": get_techniques_by_style(),
         "stem_engine": get_stem_engine_status(),
+        "ai_director": get_ai_director_status(),
     }
 
 
@@ -1417,6 +1419,65 @@ def api_start_stem_separation(payload: Dict[str, Any] = Body(default={})) -> Dic
 
     threading.Thread(target=_run, daemon=True).start()
     return {"ok": True, "job_id": job_id, "total": len(targets), "device": status["device"]}
+
+
+# ==========================================
+# Plan C: Local Ollama AI Music Director & Pair Coach API
+# ==========================================
+@app.get("/api/ai/status")
+def api_ai_status() -> Dict[str, Any]:
+    return {"ok": True, **get_ai_director_status()}
+
+
+@app.post("/api/ai/curate")
+def api_ai_curate_setlist(payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
+    """Use local Ollama LLM to craft a narrative DJ set order, chapters & transition notes."""
+    playlist_id = str((payload or {}).get("playlist_id") or "default").strip()
+    brief = str((payload or {}).get("brief") or "").strip()
+    model = str((payload or {}).get("model") or "").strip()
+    tb_raw = (payload or {}).get("target_bpm")
+    target_bpm = float(tb_raw) if (tb_raw is not None and str(tb_raw).strip() != "" and float(tb_raw) >= 50.0) else None
+    tolerance_pct = float((payload or {}).get("tolerance_pct") or 8.0)
+
+    tracks = [_enrich_track_for_ui(t) for t in list_tracks(playlist_id)]
+    try:
+        return curate_setlist_with_ai(
+            tracks=tracks,
+            brief=brief,
+            target_bpm=target_bpm,
+            tolerance_pct=tolerance_pct,
+            model=model,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        raise HTTPException(502, str(exc))
+
+
+@app.post("/api/ai/coach-pair")
+def api_ai_coach_pair(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """Use local Ollama LLM to give bespoke DJ transition guidance for Deck A -> Deck B."""
+    id_a = str(payload.get("track_a_id") or "").strip()
+    id_b = str(payload.get("track_b_id") or "").strip()
+    model = str(payload.get("model") or "").strip()
+    style = str(payload.get("style") or "auto").strip()
+    technique = str(payload.get("technique") or "auto").strip()
+    tb_raw = payload.get("target_bpm")
+    target_bpm = float(tb_raw) if (tb_raw is not None and str(tb_raw).strip() != "" and float(tb_raw) >= 50.0) else None
+
+    tr_a = get_track(id_a)
+    tr_b = get_track(id_b)
+    if not tr_a or not tr_b:
+        raise HTTPException(404, "Deck A 或 Deck B 曲目不存在")
+    tr_a = _enrich_track_for_ui(tr_a)
+    tr_b = _enrich_track_for_ui(tr_b)
+    mix_plan = build_mix_plan(tr_a, tr_b, style_override=style, technique_override=technique, target_bpm=target_bpm)
+    try:
+        return coach_pair_with_ai(tr_a, tr_b, mix_plan, model=model)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        raise HTTPException(502, str(exc))
 
 
 # ==========================================

@@ -1624,8 +1624,31 @@
           model: 'htdemucs',
           missing: ['desktop'],
           install_hint: '下载 macOS / Windows 本地桌面版即可启用本地 GPU Demucs 四分轨'
+        },
+        ai_director: {
+          available: false,
+          base_url: 'http://127.0.0.1:11434',
+          models: [],
+          default_model: '',
+          reason: '本地 Ollama AI 音乐总监仅在桌面版可用（下载桌面版并启动本机 Ollama 即可离线使用）。'
         }
       });
+    }
+
+    if (path === '/api/ai/status') {
+      return jsonResp({
+        ok: true,
+        available: false,
+        models: [],
+        default_model: '',
+        reason: '本地 Ollama AI 音乐总监仅在桌面版可用。'
+      });
+    }
+
+    if ((path === '/api/ai/curate' || path === '/api/ai/coach-pair') && method === 'POST') {
+      return jsonResp({
+        detail: '本地 Ollama AI 音乐总监仅在桌面版运行（请在本地桌面版启动 Ollama 后使用）。'
+      }, 400);
     }
 
     if (path === '/api/stems/status') {

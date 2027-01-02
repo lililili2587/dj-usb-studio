@@ -2954,6 +2954,220 @@ input, textarea, select {
   color: #e4b5ff;
 }
 
+/* Plan C: Local Ollama AI Music Director & Pair Coach UI */
+.btn.ai-director-btn {
+  border-color: rgba(60, 211, 254, 0.38);
+  color: #8ce4ff;
+}
+
+.btn.ai-director-btn:hover {
+  background: rgba(60, 211, 254, 0.14);
+  border-color: rgba(60, 211, 254, 0.6);
+}
+
+.coach-stem-action.ai-btn {
+  border-color: rgba(60, 211, 254, 0.45);
+  background: rgba(60, 211, 254, 0.14);
+  color: #a6ecff;
+}
+
+.coach-stem-action.ai-btn:hover {
+  background: rgba(60, 211, 254, 0.24);
+}
+
+.coach-ai-card {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, rgba(10, 132, 255, 0.11) 0%, rgba(191, 90, 242, 0.08) 100%);
+  border: 0.5px solid rgba(60, 211, 254, 0.32);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.coach-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.coach-ai-title {
+  font-weight: 700;
+  color: #ffffff;
+  font-size: 12.5px;
+}
+
+.coach-ai-meta {
+  font-size: 11px;
+  color: var(--label-2);
+}
+
+.coach-ai-body {
+  color: var(--label-2);
+  line-height: 1.5;
+}
+
+.coach-ai-move {
+  color: #d8f4ff;
+  line-height: 1.5;
+}
+
+.ai-director-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ai-status-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--fill-2);
+  border: 0.5px solid var(--border);
+  color: var(--label-2);
+}
+
+.ai-status-pill.online {
+  background: rgba(48, 209, 88, 0.14);
+  border-color: rgba(48, 209, 88, 0.38);
+  color: #79f298;
+}
+
+.ai-status-pill.offline {
+  background: rgba(255, 159, 10, 0.14);
+  border-color: rgba(255, 159, 10, 0.38);
+  color: #ffd180;
+}
+
+.ai-model-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+.ai-model-select {
+  height: 30px;
+  min-width: 190px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.ai-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ai-brief-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-brief-row .text-input {
+  flex: 1;
+}
+
+.ai-result-box {
+  max-height: 410px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: #09090b;
+  border: 0.5px solid var(--border);
+}
+
+.ai-empty-hint {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--label-2);
+  padding: 12px 6px;
+}
+
+.ai-result-hero {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(10, 132, 255, 0.14) 0%, rgba(191, 90, 242, 0.1) 100%);
+  border: 0.5px solid rgba(60, 211, 254, 0.3);
+}
+
+.ai-result-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  margin-bottom: 4px;
+}
+
+.ai-result-summary {
+  font-size: 12px;
+  color: var(--label-2);
+  line-height: 1.55;
+}
+
+.ai-chapters-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-chapter-pill {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  border: 0.5px solid var(--border-strong);
+  color: var(--label);
+}
+
+.ai-trans-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-trans-row {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-cell);
+  border: 0.5px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-trans-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-trans-pair {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--label);
+}
+
+.ai-trans-note {
+  font-size: 11.5px;
+  color: var(--label-2);
+  line-height: 1.48;
+}
+
 /* Apple HIG Accessibility: Increased Contrast & Reduced Motion */
 @media (prefers-contrast: more) {
   :root {

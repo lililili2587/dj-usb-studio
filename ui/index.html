@@ -292,6 +292,7 @@
     <div class="coach-anchors-row" id="coach-anchors-row"></div>
     <div class="coach-steps-row" id="coach-steps-row"></div>
     <div class="coach-rx3-tip" id="coach-rx3-tip"></div>
+    <div class="coach-ai-card" id="coach-ai-card" style="display:none;"></div>
   </section>
 
   <!-- Main Workspace (Independent Scroll Panes) -->
@@ -350,6 +351,11 @@
           <button class="btn sm stem-batch-btn" id="btn-stems-batch" type="button" title="使用本机 Demucs v4 GPU 四分轨分离当前歌单：升级真声源人声热区并解锁实时「去人声 / 纯人声」混音">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
             <span>Demucs 分轨</span>
+          </button>
+
+          <button class="btn sm ai-director-btn" id="btn-ai-director" type="button" title="连接本机 Ollama 开源大模型，基于 BPM/调性/音色/人声热区生成叙事化排歌方案与逐首 DJ 衔接指导">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v1a3 3 0 0 1 2 5.2A4 4 0 0 1 16 19h-1v2a1 1 0 0 1-2 0v-2h-2v2a1 1 0 0 1-2 0v-2H8a4 4 0 0 1-2-6.8A3 3 0 0 1 8 7V6a4 4 0 0 1 4-4z"/></svg>
+            <span>AI 音乐总监</span>
           </button>
 
           <button class="btn sm doctor-btn" id="btn-harmony-audit" type="button" title="深度体检当前歌单的调性碰撞、BPM断崖、倍速误差、能量曲线与RX3隐患，并支持一键完善">
@@ -663,6 +669,48 @@
       <div class="audit-list" id="audit-list"></div>
       <div class="modal-foot">
         <button class="btn" data-close-modal="modal-harmony-audit" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 6: Local Ollama AI Music Director -->
+  <div class="modal-backdrop" id="modal-ai-director" role="dialog" aria-modal="true" aria-label="本地 Ollama AI 音乐总监">
+    <div class="modal modal-xl">
+      <div class="modal-head">
+        <h3>🧠 本地 Ollama AI 音乐总监（离线 Set 叙事编排 &amp; 衔接顾问）</h3>
+        <button class="close-btn" data-close-modal="modal-ai-director" type="button">×</button>
+      </div>
+
+      <div class="ai-director-bar">
+        <div class="ai-status-pill" id="ai-status-pill">检测本机 Ollama…</div>
+        <label class="ai-model-label">
+          <span>本地模型：</span>
+          <select class="text-input ai-model-select" id="ai-model-select"></select>
+        </label>
+      </div>
+
+      <div class="ai-preset-row" id="ai-preset-row">
+        <button class="chip-btn" type="button" data-ai-preset="深夜暗潮冷峻递进：先用低能量冷峻氛围铺底，逐步加强鼓点驱动，避开人声打架，中后段拉满情绪张力。">🖤 深夜暗潮递进</button>
+        <button class="chip-btn" type="button" data-ai-preset="屋顶日落暖场转黄金时段高峰：柔和温暖人声开场，平滑过桥进入高能量 Club Peak，最后留一首余韵收尾。">🌅 暖场→巅峰叙事</button>
+        <button class="chip-btn" type="button" data-ai-preset="硬核俱乐部催眠驱动流：严格保持主速度锁拍与低音连贯性，长混过滤衔接，把高冲击力 Drop 集中在后半程爆发。">⚡ 俱乐部催眠轰炸</button>
+        <button class="chip-btn" type="button" data-ai-preset="极速跨风格派对炸场：把同速同调曲目成组连打，在合理位置用 Echo Out / 滤波做高燃风格切换。">🔥 跨风格派对炸场</button>
+      </div>
+
+      <div class="ai-brief-row">
+        <input class="text-input" id="ai-brief-input" type="text" placeholder="描述你想要的演出氛围、开场到高潮的叙事或特别要求（留空则按专业俱乐部标准智能编排）" />
+        <button class="btn primary" id="btn-ai-run" type="button">✨ 开始 AI 编排</button>
+      </div>
+
+      <div class="ai-result-box" id="ai-result-box">
+        <div class="ai-empty-hint">点击上方场景预设或输入自定义演出需求，本机 Ollama 模型将读取当前歌单每首歌的 <strong>BPM / Camelot 调性 / 5D 音色质感 / 人声热区 / Demucs 分轨状态</strong>，生成完整排歌顺序、演出章节与逐首衔接指导（100% 本地隐私离线运行）。</div>
+      </div>
+
+      <div class="modal-foot">
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--label-2);margin-right:auto;">
+          <input type="checkbox" id="ai-apply-write-cues" checked /> 应用顺序时同步写入全单 Mix Out / Mix In Hot Cue
+        </label>
+        <button class="btn emerald" id="btn-ai-apply-order" type="button" style="display:none;">✨ 应用此 AI 排歌方案到当前歌单</button>
+        <button class="btn" data-close-modal="modal-ai-director" type="button">关闭</button>
       </div>
     </div>
   </div>
